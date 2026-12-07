@@ -1,0 +1,430 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Core Primitives & Identity Helpers
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'yousufceh@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasOperatorProfile() {
+      return isSignedIn() && exists(/databases/$(database)/documents/operators/$(request.auth.uid));
+    }
+
+    function operatorData() {
+      return get(/databases/$(database)/documents/operators/$(request.auth.uid)).data;
+    }
+
+    function isSupervisor() {
+      return isVerified() && hasOperatorProfile() && operatorData().role == 'supervisor';
+    }
+
+    function isDispatcher() {
+      return isVerified() && hasOperatorProfile() && operatorData().role == 'dispatcher' && operatorData().assignedPlantId.matches('^RMX-(0[1-9]|10)$');
+    }
+
+    function isReceiver() {
+      return isVerified() && hasOperatorProfile() && operatorData().role == 'receiver' && operatorData().assignedPointId.matches('^UP-0[1-5]$');
+    }
+
+    function isAuthorizedOperator() {
+      return isAdmin() || (
+        isVerified() &&
+        hasOperatorProfile() &&
+        operatorData().role in ['dispatcher', 'receiver', 'supervisor']
+      );
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // ---------------------------------------------------------
+    function isValidOperator(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'role', 'assignedPlantId', 'assignedPointId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'role', 'assignedPlantId', 'assignedPointId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role is string && data.role in ['pending', 'dispatcher', 'receiver', 'supervisor'] &&
+        data.assignedPlantId is string && data.assignedPlantId.size() <= 16 && data.assignedPlantId.matches('^(|RMX-(0[1-9]|10))$') &&
+        data.assignedPointId is string && data.assignedPointId.size() <= 16 && data.assignedPointId.matches('^(|UP-0[1-5])$') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, uid) {
+      return data.keys().hasAll(['uid', 'grantedAt']) &&
+        data.keys().hasOnly(['uid', 'grantedAt']) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.grantedAt is timestamp;
+    }
+
+    function isValidProjectConfig(data) {
+      return data.keys().hasAll([
+          'projectName', 'targetVolumeM3', 'warningMinutes', 'overdueMinutes', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'projectName', 'targetVolumeM3', 'warningMinutes', 'overdueMinutes', 'updatedAt'
+        ]) &&
+        data.projectName is string && data.projectName.size() >= 2 && data.projectName.size() <= 100 &&
+        data.targetVolumeM3 is number && data.targetVolumeM3 >= 100 && data.targetVolumeM3 <= 500000 &&
+        data.warningMinutes is number && data.warningMinutes >= 5 && data.warningMinutes <= 240 &&
+        data.overdueMinutes is number && data.overdueMinutes > data.warningMinutes && data.overdueMinutes <= 360 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTrip(data) {
+      return data.keys().hasAll([
+          'tripCode', 'tmId', 'tmNumber', 'plantId', 'plantName', 'quantityM3', 'status',
+          'dispatcherUid', 'dispatcherName', 'dispatchedAt',
+          'unloadingPointId', 'unloadingPointName', 'receiverUid', 'receiverName',
+          'arrivedAt', 'completedAt', 'hasDriverContact', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tripCode', 'tmId', 'tmNumber', 'plantId', 'plantName', 'quantityM3', 'status',
+          'dispatcherUid', 'dispatcherName', 'dispatchedAt',
+          'unloadingPointId', 'unloadingPointName', 'receiverUid', 'receiverName',
+          'arrivedAt', 'completedAt', 'hasDriverContact', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.tripCode is string && data.tripCode.size() >= 4 && data.tripCode.size() <= 24 && data.tripCode.matches('^[A-Z0-9_\\-]+$') &&
+        data.tmId is string && data.tmId.size() >= 3 && data.tmId.size() <= 24 && data.tmId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.tmNumber is string && data.tmNumber.size() >= 3 && data.tmNumber.size() <= 24 &&
+        data.plantId is string && data.plantId.size() >= 5 && data.plantId.size() <= 16 && data.plantId.matches('^RMX-(0[1-9]|10)$') &&
+        data.plantName is string && data.plantName.size() >= 2 && data.plantName.size() <= 64 &&
+        data.quantityM3 is number && data.quantityM3 > 0 && data.quantityM3 <= 15 &&
+        data.status is string && data.status in ['IN_TRANSIT', 'ARRIVED', 'COMPLETED'] &&
+        data.dispatcherUid is string && data.dispatcherUid.size() >= 1 && data.dispatcherUid.size() <= 128 && isValidId(data.dispatcherUid) &&
+        data.dispatcherName is string && data.dispatcherName.size() >= 1 && data.dispatcherName.size() <= 80 &&
+        data.dispatchedAt is timestamp &&
+        data.unloadingPointId is string && data.unloadingPointId.size() <= 16 && data.unloadingPointId.matches('^(|UP-0[1-5])$') &&
+        data.unloadingPointName is string && data.unloadingPointName.size() <= 64 &&
+        data.receiverUid is string && data.receiverUid.size() <= 128 &&
+        data.receiverName is string && data.receiverName.size() <= 80 &&
+        (data.arrivedAt == null || data.arrivedAt is timestamp) &&
+        (data.completedAt == null || data.completedAt is timestamp) &&
+        data.hasDriverContact is bool &&
+        data.notes is string && data.notes.size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDriverContact(data, tripId) {
+      return data.keys().hasAll(['tripId', 'dispatcherUid', 'driverMobile', 'createdAt']) &&
+        data.keys().hasOnly(['tripId', 'dispatcherUid', 'driverMobile', 'createdAt']) &&
+        data.tripId is string && data.tripId == tripId && isValidId(data.tripId) &&
+        data.dispatcherUid is string && isValidId(data.dispatcherUid) &&
+        data.driverMobile is string && data.driverMobile.size() >= 6 && data.driverMobile.size() <= 24 && data.driverMobile.matches('^[0-9+\\-\\s()]+$') &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMixer(data, tmId) {
+      return data.keys().hasAll([
+          'tmId', 'tmNumber', 'status', 'activeTripId', 'lastPlantId', 'lastPointId',
+          'totalTrips', 'totalVolumeM3', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tmId', 'tmNumber', 'status', 'activeTripId', 'lastPlantId', 'lastPointId',
+          'totalTrips', 'totalVolumeM3', 'updatedAt'
+        ]) &&
+        data.tmId is string && data.tmId == tmId && data.tmId.size() >= 3 && data.tmId.size() <= 24 && isValidId(data.tmId) &&
+        data.tmNumber is string && data.tmNumber.size() >= 3 && data.tmNumber.size() <= 24 &&
+        data.status is string && data.status in ['AVAILABLE', 'IN_TRANSIT', 'ARRIVED'] &&
+        data.activeTripId is string && data.activeTripId.size() <= 128 &&
+        data.lastPlantId is string && data.lastPlantId.size() <= 16 && data.lastPlantId.matches('^(|RMX-(0[1-9]|10))$') &&
+        data.lastPointId is string && data.lastPointId.size() <= 16 && data.lastPointId.matches('^(|UP-0[1-5])$') &&
+        data.totalTrips is number && data.totalTrips >= 0 && data.totalTrips <= 100000 &&
+        data.totalVolumeM3 is number && data.totalVolumeM3 >= 0 && data.totalVolumeM3 <= 1000000 &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // 1. Operators (No PII — Role & Station Assignments)
+    // ---------------------------------------------------------
+    match /operators/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() && existing().role in ['pending', 'dispatcher', 'receiver', 'supervisor'];
+
+      allow create: if isVerified() &&
+        isValidId(uid) &&
+        isValidOperator(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(uid) &&
+            incoming().role == 'pending' &&
+            incoming().assignedPlantId == '' &&
+            incoming().assignedPointId == ''
+          )
+        );
+
+      allow update: if isVerified() &&
+        isValidId(uid) &&
+        isValidOperator(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'assignedPlantId', 'assignedPointId', 'updatedAt'])
+          ) || (
+            isOwner(uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // 2. Admins Registry
+    // ---------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() && existing().uid is string;
+      allow create: if isVerified() && isValidId(uid) && isValidAdminRecord(incoming(), uid) && incoming().grantedAt == request.time && isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // 3. Project Config (21,000 m3 Campaign & SLA Settings)
+    // ---------------------------------------------------------
+    match /projectConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'pour_campaign' && isAuthorizedOperator();
+      allow list: if false;
+      allow create: if isVerified() && isValidId(configId) && configId == 'pour_campaign' && isValidProjectConfig(incoming()) && incoming().updatedAt == request.time && isAdmin();
+      allow update: if isVerified() && isValidId(configId) && configId == 'pour_campaign' && isValidProjectConfig(incoming()) && incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['projectName', 'targetVolumeM3', 'warningMinutes', 'overdueMinutes', 'updatedAt']) &&
+        isAdmin();
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 4. Trips Ledger (Dispatch -> Transit -> Arrival -> Completed)
+    // ---------------------------------------------------------
+    match /trips/{tripId} {
+      allow get: if isValidId(tripId) && (
+        isAdmin() ||
+        isSupervisor() ||
+        (isDispatcher() && existing().plantId == operatorData().assignedPlantId) ||
+        (isReceiver() && (existing().status == 'IN_TRANSIT' || existing().unloadingPointId == operatorData().assignedPointId))
+      );
+
+      allow list: if (
+        (isAdmin() && existing().status in ['IN_TRANSIT', 'ARRIVED', 'COMPLETED']) ||
+        (isSupervisor() && existing().status in ['IN_TRANSIT', 'ARRIVED', 'COMPLETED']) ||
+        (isDispatcher() && existing().plantId == operatorData().assignedPlantId) ||
+        (isReceiver() && (existing().status == 'IN_TRANSIT' || existing().unloadingPointId == operatorData().assignedPointId))
+      );
+
+      allow create: if isVerified() &&
+        isValidId(tripId) &&
+        isValidTrip(incoming()) &&
+        incoming().dispatcherUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          // Standard Dispatch Action (enforces atomic lock on mixers/{tmId})
+          (
+            incoming().status == 'IN_TRANSIT' &&
+            incoming().unloadingPointId == '' &&
+            incoming().unloadingPointName == '' &&
+            incoming().receiverUid == '' &&
+            incoming().receiverName == '' &&
+            incoming().arrivedAt == null &&
+            incoming().completedAt == null &&
+            (
+              (isDispatcher() && incoming().plantId == operatorData().assignedPlantId && incoming().dispatchedAt == request.time) ||
+              (isAdmin() && incoming().dispatchedAt <= request.time)
+            ) &&
+            getAfter(/databases/$(database)/documents/mixers/$(incoming().tmId)).data.activeTripId == tripId &&
+            getAfter(/databases/$(database)/documents/mixers/$(incoming().tmId)).data.status == 'IN_TRANSIT'
+          ) ||
+          // Admin Seeded Arrived Trip (demo shift initialization)
+          (
+            isAdmin() &&
+            incoming().status == 'ARRIVED' &&
+            incoming().unloadingPointId.matches('^UP-0[1-5]$') &&
+            incoming().arrivedAt is timestamp &&
+            incoming().arrivedAt <= request.time &&
+            incoming().completedAt == null &&
+            incoming().dispatchedAt <= incoming().arrivedAt
+          ) ||
+          // Admin Seeded Completed Trip (demo shift initialization)
+          (
+            isAdmin() &&
+            incoming().status == 'COMPLETED' &&
+            incoming().unloadingPointId.matches('^UP-0[1-5]$') &&
+            incoming().arrivedAt is timestamp &&
+            incoming().completedAt is timestamp &&
+            incoming().completedAt <= request.time &&
+            incoming().dispatchedAt <= incoming().arrivedAt &&
+            incoming().arrivedAt <= incoming().completedAt
+          )
+        );
+
+      allow update: if isVerified() &&
+        isValidId(tripId) &&
+        isValidTrip(incoming()) &&
+        existing().status != 'COMPLETED' &&
+        incoming().tripCode == existing().tripCode &&
+        incoming().tmId == existing().tmId &&
+        incoming().tmNumber == existing().tmNumber &&
+        incoming().plantId == existing().plantId &&
+        incoming().plantName == existing().plantName &&
+        incoming().quantityM3 == existing().quantityM3 &&
+        incoming().dispatcherUid == existing().dispatcherUid &&
+        incoming().dispatcherName == existing().dispatcherName &&
+        incoming().dispatchedAt == existing().dispatchedAt &&
+        incoming().hasDriverContact == existing().hasDriverContact &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Acknowledge Arrival (IN_TRANSIT -> ARRIVED)
+          (
+            existing().status == 'IN_TRANSIT' &&
+            incoming().status == 'ARRIVED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'unloadingPointId', 'unloadingPointName', 'receiverUid', 'receiverName', 'arrivedAt', 'updatedAt'
+            ]) &&
+            incoming().unloadingPointId.matches('^UP-0[1-5]$') &&
+            incoming().unloadingPointName.size() >= 2 &&
+            incoming().receiverUid == request.auth.uid &&
+            incoming().receiverName.size() >= 1 &&
+            incoming().arrivedAt == request.time &&
+            incoming().completedAt == null &&
+            (isAdmin() || (isReceiver() && incoming().unloadingPointId == operatorData().assignedPointId)) &&
+            getAfter(/databases/$(database)/documents/mixers/$(existing().tmId)).data.status == 'ARRIVED'
+          ) ||
+          // Action 2: Unloading Completed (ARRIVED -> COMPLETED)
+          (
+            existing().status == 'ARRIVED' &&
+            incoming().status == 'COMPLETED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'completedAt', 'updatedAt'
+            ]) &&
+            incoming().completedAt == request.time &&
+            (isAdmin() || (isReceiver() && existing().unloadingPointId == operatorData().assignedPointId)) &&
+            getAfter(/databases/$(database)/documents/mixers/$(existing().tmId)).data.status == 'AVAILABLE' &&
+            getAfter(/databases/$(database)/documents/mixers/$(existing().tmId)).data.activeTripId == ''
+          )
+        );
+
+      allow delete: if isValidId(tripId) && isAdmin();
+
+      // PII-Isolated Driver Mobile Contact Subcollection
+      match /contact/{contactId} {
+        allow get: if isValidId(tripId) && contactId == 'driver' && isVerified() && (
+          isOwner(existing().dispatcherUid) || isAdmin()
+        );
+        allow list: if false;
+        allow create: if isVerified() &&
+          isValidId(tripId) &&
+          contactId == 'driver' &&
+          isValidDriverContact(incoming(), tripId) &&
+          incoming().dispatcherUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          existsAfter(/databases/$(database)/documents/trips/$(tripId)) &&
+          (isAdmin() || isDispatcher());
+        allow update: if false;
+        allow delete: if isValidId(tripId) && contactId == 'driver' && isAdmin();
+      }
+    }
+
+    // ---------------------------------------------------------
+    // 5. Mixers Fleet Lock Collection
+    // ---------------------------------------------------------
+    match /mixers/{tmId} {
+      allow get: if isValidId(tmId) && isAuthorizedOperator() && existing().status in ['AVAILABLE', 'IN_TRANSIT', 'ARRIVED'];
+      allow list: if isAuthorizedOperator() && existing().status in ['AVAILABLE', 'IN_TRANSIT', 'ARRIVED'];
+
+      allow create: if isVerified() &&
+        isValidId(tmId) &&
+        isValidMixer(incoming(), tmId) &&
+        incoming().updatedAt == request.time && (
+          (
+            incoming().status == 'IN_TRANSIT' &&
+            incoming().activeTripId.size() >= 1 &&
+            incoming().totalTrips == 0 &&
+            incoming().totalVolumeM3 == 0 &&
+            (isAdmin() || (isDispatcher() && incoming().lastPlantId == operatorData().assignedPlantId)) &&
+            existsAfter(/databases/$(database)/documents/trips/$(incoming().activeTripId))
+          ) || (
+            isAdmin()
+          )
+        );
+
+      allow update: if isVerified() &&
+        isValidId(tmId) &&
+        isValidMixer(incoming(), tmId) &&
+        incoming().tmId == existing().tmId &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Re-dispatch Available Mixer (AVAILABLE -> IN_TRANSIT)
+          (
+            existing().status == 'AVAILABLE' &&
+            incoming().status == 'IN_TRANSIT' &&
+            incoming().activeTripId.size() >= 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['tmNumber', 'status', 'activeTripId', 'lastPlantId', 'updatedAt']) &&
+            (isAdmin() || (isDispatcher() && incoming().lastPlantId == operatorData().assignedPlantId)) &&
+            existsAfter(/databases/$(database)/documents/trips/$(incoming().activeTripId))
+          ) ||
+          // Action 2: Mark Mixer Arrived (IN_TRANSIT -> ARRIVED)
+          (
+            existing().status == 'IN_TRANSIT' &&
+            incoming().status == 'ARRIVED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastPointId', 'updatedAt']) &&
+            (isAdmin() || (isReceiver() && incoming().lastPointId == operatorData().assignedPointId)) &&
+            getAfter(/databases/$(database)/documents/trips/$(existing().activeTripId)).data.status == 'ARRIVED'
+          ) ||
+          // Action 3: Release Mixer After Unloading Completed (ARRIVED -> AVAILABLE)
+          (
+            existing().status == 'ARRIVED' &&
+            incoming().status == 'AVAILABLE' &&
+            incoming().activeTripId == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeTripId', 'totalTrips', 'totalVolumeM3', 'updatedAt']) &&
+            incoming().totalTrips == existing().totalTrips + 1 &&
+            incoming().totalVolumeM3 > existing().totalVolumeM3 &&
+            incoming().totalVolumeM3 <= existing().totalVolumeM3 + 15 &&
+            (isAdmin() || (isReceiver() && existing().lastPointId == operatorData().assignedPointId)) &&
+            getAfter(/databases/$(database)/documents/trips/$(existing().activeTripId)).data.status == 'COMPLETED'
+          )
+        );
+
+      allow delete: if isValidId(tmId) && isAdmin();
+    }
+  }
+}

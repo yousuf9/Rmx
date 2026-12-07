@@ -1,0 +1,335 @@
+{
+  "entities": {
+    "Operator": {
+      "title": "Operator",
+      "description": "Authorized station profile mapping a signed-in user to an RMX plant, unloading point, or Control Tower role (contains no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["pending", "dispatcher", "receiver", "supervisor"]
+        },
+        "assignedPlantId": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(|RMX-(0[1-9]|10))$"
+        },
+        "assignedPointId": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(|UP-0[1-5])$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "role",
+        "assignedPlantId",
+        "assignedPointId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted marker document granting Control Tower administrative privileges.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "ProjectConfig": {
+      "title": "ProjectConfig",
+      "description": "Campaign target volume (21,000 m3) and transit SLA thresholds for the continuous concrete pour.",
+      "type": "object",
+      "properties": {
+        "projectName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "targetVolumeM3": {
+          "type": "number"
+        },
+        "warningMinutes": {
+          "type": "number"
+        },
+        "overdueMinutes": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "projectName",
+        "targetVolumeM3",
+        "warningMinutes",
+        "overdueMinutes",
+        "updatedAt"
+      ]
+    },
+    "Trip": {
+      "title": "Trip",
+      "description": "Single concrete delivery trip from one of the 10 RMX plants to one of the 5 unloading points.",
+      "type": "object",
+      "properties": {
+        "tripCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "tmId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tmNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24
+        },
+        "plantId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 16,
+          "pattern": "^RMX-(0[1-9]|10)$"
+        },
+        "plantName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "quantityM3": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["IN_TRANSIT", "ARRIVED", "COMPLETED"]
+        },
+        "dispatcherUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dispatcherName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "dispatchedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "unloadingPointId": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(|UP-0[1-5])$"
+        },
+        "unloadingPointName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "receiverUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "receiverName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "arrivedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "hasDriverContact": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tripCode",
+        "tmId",
+        "tmNumber",
+        "plantId",
+        "plantName",
+        "quantityM3",
+        "status",
+        "dispatcherUid",
+        "dispatcherName",
+        "dispatchedAt",
+        "unloadingPointId",
+        "unloadingPointName",
+        "receiverUid",
+        "receiverName",
+        "arrivedAt",
+        "completedAt",
+        "hasDriverContact",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DriverContact": {
+      "title": "DriverContact",
+      "description": "PII-isolated optional driver mobile contact linked to a trip.",
+      "type": "object",
+      "properties": {
+        "tripId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dispatcherUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "driverMobile": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[0-9+\\-\\s()]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tripId", "dispatcherUid", "driverMobile", "createdAt"]
+    },
+    "Mixer": {
+      "title": "Mixer",
+      "description": "Fleet lock and cumulative volume record per Transit Mixer registration number.",
+      "type": "object",
+      "properties": {
+        "tmId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tmNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "enum": ["AVAILABLE", "IN_TRANSIT", "ARRIVED"]
+        },
+        "activeTripId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastPlantId": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(|RMX-(0[1-9]|10))$"
+        },
+        "lastPointId": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(|UP-0[1-5])$"
+        },
+        "totalTrips": {
+          "type": "number"
+        },
+        "totalVolumeM3": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tmId",
+        "tmNumber",
+        "status",
+        "activeTripId",
+        "lastPlantId",
+        "lastPointId",
+        "totalTrips",
+        "totalVolumeM3",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/operators/{uid}": {
+      "schema": { "$ref": "#/entities/Operator" },
+      "description": "Operator station assignments without PII."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted Control Tower admin registry."
+    },
+    "/projectConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ProjectConfig" },
+      "description": "Pour target and SLA timing thresholds."
+    },
+    "/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/Trip" },
+      "description": "Transit mixer dispatch, arrival, and unloading completion ledger."
+    },
+    "/trips/{tripId}/contact/{contactId}": {
+      "schema": { "$ref": "#/entities/DriverContact" },
+      "description": "PII-isolated optional driver mobile number."
+    },
+    "/mixers/{tmId}": {
+      "schema": { "$ref": "#/entities/Mixer" },
+      "description": "Atomic fleet availability lock preventing duplicate active dispatches."
+    }
+  }
+}

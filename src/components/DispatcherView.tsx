@@ -1,0 +1,529 @@
+import { useMemo, useState } from 'react';
+import { AlertCircle, Check, CheckCircle2, Copy, Factory, Minus, Plus, Send } from 'lucide-react';
+import {
+  formatShortTime,
+  getPlantById,
+  normalizeTmId,
+  PRESET_QUANTITIES,
+  RMX_PLANTS,
+} from '../constants/stations';
+import { dispatchTransitMixer } from '../lib/api';
+import type { MixerRecord, TripRecord } from '../types/domain';
+
+interface DispatcherViewProps {
+  selectedPlantId: string;
+  stationLockedByUrl: boolean;
+  onSelectPlant: (plantId: string) => void;
+  operatorName: string;
+  onChangeOperatorName: (name: string) => void;
+  trips: TripRecord[];
+  mixers: MixerRecord[];
+  onRequirePin: () => void;
+}
+
+export function DispatcherView({
+  selectedPlantId,
+  stationLockedByUrl,
+  onSelectPlant,
+  operatorName,
+  onChangeOperatorName,
+  trips,
+  mixers,
+  onRequirePin,
+}: DispatcherViewProps) {
+  const [tmNumber, setTmNumber] = useState('');
+  const [quantity, setQuantity] = useState('7.5');
+  const [driverMobile, setDriverMobile] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastReceipt, setLastReceipt] = useState<TripRecord | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  const activePlant = getPlantById(selectedPlantId) || RMX_PLANTS[0];
+  const normalizedInputTm = normalizeTmId(tmNumber);
+
+  const matchingMixer = useMemo(() => {
+    if (!normalizedInputTm) return null;
+    return mixers.find((m) => m.tmId === normalizedInputTm) ?? null;
+  }, [mixers, normalizedInputTm]);
+
+  const isMixerLocked = Boolean(matchingMixer && matchingMixer.status !== 'AVAILABLE');
+
+  const availableMixers = useMemo(() => {
+    return mixers
+      .filter((m) => m.status === 'AVAILABLE')
+      .sort((a, b) => a.tmNumber.localeCompare(b.tmNumber))
+      .slice(0, 8);
+  }, [mixers]);
+
+  const plantTrips = useMemo(() => {
+    return trips
+      .filter((t) => t.plantId === activePlant.id)
+      .sort((a, b) => Date.parse(b.dispatchedAt) - Date.parse(a.dispatchedAt))
+      .slice(0, 12);
+  }, [trips, activePlant.id]);
+
+  const plantStats = useMemo(() => {
+    let volume = 0;
+    let inTransit = 0;
+    for (const t of trips) {
+      if (t.plantId === activePlant.id) {
+        volume += t.quantityM3;
+        if (t.status === 'IN_TRANSIT') inTransit += 1;
+      }
+    }
+    return { volume, inTransit };
+  }, [trips, activePlant.id]);
+
+  const stepQuantity = (delta: number) => {
+    const current = Number(quantity) || 0;
+    const next = Math.min(15, Math.max(0.5, Number((current + delta).toFixed(1))));
+    setQuantity(String(next));
+  };
+
+  const handleCopyTripCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 1800);
+    } catch {
+      // ignore if clipboard blocked
+    }
+  };
+
+  const handleDispatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isMixerLocked) return;
+
+    setSubmitting(true);
+    setError(null);
+    try {
+      const trip = await dispatchTransitMixer({
+        tmNumber,
+        quantityM3: Number(quantity),
+        plantId: activePlant.id,
+        dispatcherName: operatorName || `${activePlant.id} Operator`,
+        driverMobile,
+        notes,
+      });
+      setLastReceipt(trip);
+      setTmNumber('');
+      setDriverMobile('');
+      setNotes('');
+    } catch (err) {
+      const e2 = err as Error & { code?: string };
+      if (e2.code === 'PIN_REQUIRED') {
+        onRequirePin();
+      } else {
+        setError(e2.message || 'Unable to dispatch transit mixer.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Primary Dispatch Console */}
+      <div className="lg:col-span-7 space-y-5">
+        {/* Deep Basalt Plant Identity Strip */}
+        <section className="bg-[#121315] text-zinc-100 rounded-lg border border-zinc-800 p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-xs text-zinc-400">
+                <Factory className="w-3.5 h-3.5 text-[#e54d2e]" />
+                <span>
+                  {stationLockedByUrl
+                    ? 'Batching Plant Auto-Identified via Station Link'
+                    : 'Plant Dispatch Station'}
+                </span>
+              </div>
+              <h1 className="text-xl sm:text-2xl font-bold text-white tracking-[-0.02em]">
+                <span className="font-mono text-[#e54d2e]">{activePlant.id}</span> ·{' '}
+                {activePlant.name}
+              </h1>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-zinc-400">
+                <span>{activePlant.zone}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums">
+                  {activePlant.capacityM3PerHr} m³/hr capacity
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono text-zinc-200 font-semibold tabular-nums">
+                  {plantStats.volume.toFixed(1)} m³ dispatched ({plantStats.inTransit} in transit)
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2 shrink-0">
+              {!stationLockedByUrl && (
+                <div>
+                  <label
+                    htmlFor="plant-switch"
+                    className="block text-[11px] font-medium text-zinc-400 mb-1"
+                  >
+                    RMX Plant
+                  </label>
+                  <select
+                    id="plant-switch"
+                    value={activePlant.id}
+                    onChange={(e) => onSelectPlant(e.target.value)}
+                    className="min-h-[40px] px-3 py-1.5 text-xs font-medium bg-[#1b1d21] border border-zinc-700 rounded-md text-zinc-100 focus:outline-none focus:border-zinc-400"
+                  >
+                    {RMX_PLANTS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.id} · {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="dispatcher-name"
+                  className="block text-[11px] font-medium text-zinc-400 mb-1"
+                >
+                  Dispatcher Name
+                </label>
+                <input
+                  id="dispatcher-name"
+                  type="text"
+                  maxLength={40}
+                  value={operatorName}
+                  onChange={(e) => onChangeOperatorName(e.target.value)}
+                  placeholder="Optional"
+                  className="w-full sm:w-36 min-h-[40px] px-3 py-1.5 text-xs font-medium bg-[#1b1d21] border border-zinc-700 rounded-md text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Digital Weighbridge Dispatch Ticket */}
+        {lastReceipt && (
+          <section className="bg-white border border-emerald-300 rounded-lg overflow-hidden">
+            <div className="px-5 py-3.5 bg-emerald-50/80 border-b border-dashed border-emerald-300 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span className="text-sm font-bold text-emerald-950">
+                  Dispatch Slip Issued — In Transit
+                </span>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyTripCode(lastReceipt.tripCode)}
+                  className="text-xs font-semibold text-emerald-800 hover:text-emerald-950 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {copiedCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedCode ? 'Copied' : 'Copy Trip ID'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLastReceipt(null)}
+                  className="text-xs font-medium text-zinc-500 hover:text-[#121315] cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div>
+                <div className="text-[11px] font-medium text-zinc-500">Trip ID</div>
+                <div className="font-mono text-sm font-bold text-[#121315] tabular-nums mt-0.5">
+                  {lastReceipt.tripCode}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-medium text-zinc-500">TM Plate</div>
+                <div className="font-mono text-sm font-bold text-[#121315] mt-0.5">
+                  {lastReceipt.tmNumber}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-medium text-zinc-500">Load Volume</div>
+                <div className="font-mono text-sm font-bold text-[#121315] tabular-nums mt-0.5">
+                  {lastReceipt.quantityM3.toFixed(1)} m³
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] font-medium text-zinc-500">Dispatch Timestamp</div>
+                <div className="font-mono text-sm font-bold text-[#121315] tabular-nums mt-0.5">
+                  {formatShortTime(new Date(lastReceipt.dispatchedAt))}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Tactile Dispatch Capture Form */}
+        <section className="bg-white border border-[#e4e4df] rounded-lg p-5 sm:p-6">
+          <form onSubmit={handleDispatch} className="space-y-6">
+            {/* TM Registration Plate Input */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="tm-number" className="text-sm font-bold text-[#121315]">
+                  TM Registration Number
+                </label>
+                {matchingMixer && matchingMixer.status === 'AVAILABLE' && (
+                  <span className="text-xs font-semibold text-emerald-700">
+                    Available · {matchingMixer.totalTrips} prior{' '}
+                    {matchingMixer.totalTrips === 1 ? 'trip' : 'trips'}
+                  </span>
+                )}
+              </div>
+
+              <input
+                id="tm-number"
+                type="text"
+                required
+                autoComplete="off"
+                placeholder="TM-01-4021"
+                value={tmNumber}
+                onChange={(e) => {
+                  setTmNumber(e.target.value.toUpperCase());
+                  setError(null);
+                }}
+                maxLength={24}
+                className="w-full min-h-[54px] px-4 py-3 font-mono text-xl font-bold tracking-[0.06em] bg-[#fafaf8] border border-[#d1d1ca] rounded-md text-[#121315] placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-[#121315] uppercase"
+              />
+
+              {isMixerLocked && matchingMixer && (
+                <div className="p-3.5 bg-red-50 border border-red-200 rounded-md flex items-start gap-2.5 text-xs text-red-900">
+                  <AlertCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="font-mono">{matchingMixer.tmNumber}</strong> is currently{' '}
+                    <strong>
+                      {matchingMixer.status === 'IN_TRANSIT' ? 'IN TRANSIT' : 'UNLOADING ON SITE'}
+                    </strong>{' '}
+                    on Trip <span className="font-mono font-semibold">{matchingMixer.activeTripId}</span>.
+                    Dispatch unlocks automatically once site unloading is completed.
+                  </span>
+                </div>
+              )}
+
+              {availableMixers.length > 0 && (
+                <div className="pt-1.5 space-y-2">
+                  <div className="text-xs text-zinc-500">Quick-select available fleet mixers:</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {availableMixers.map((m) => (
+                      <button
+                        key={m.tmId}
+                        type="button"
+                        onClick={() => {
+                          setTmNumber(m.tmNumber);
+                          setError(null);
+                        }}
+                        className="min-h-[38px] px-3 py-1 font-mono text-xs font-semibold text-[#121315] bg-[#f4f4f1] border border-[#e4e4df] hover:border-[#121315] rounded-md transition-colors cursor-pointer"
+                      >
+                        {m.tmNumber}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Drum Load Volume Presets + Stepper */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <label htmlFor="quantity-m3" className="text-sm font-bold text-[#121315]">
+                  Concrete Volume (m³)
+                </label>
+                <span className="font-mono text-xs text-zinc-500 tabular-nums">
+                  Drum range 0.5 – 15.0 m³
+                </span>
+              </div>
+
+              <div className="grid grid-cols-5 gap-2">
+                {PRESET_QUANTITIES.map((preset) => {
+                  const active = Number(quantity) === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setQuantity(String(preset))}
+                      className={`min-h-[46px] font-mono text-sm font-bold rounded-md border transition-colors duration-150 cursor-pointer tabular-nums ${
+                        active
+                          ? 'bg-[#121315] text-white border-[#121315]'
+                          : 'bg-white text-[#121315] border-[#d1d1ca] hover:border-[#121315]'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => stepQuantity(-0.5)}
+                  aria-label="Decrease volume by 0.5 m3"
+                  className="min-h-[48px] min-w-[48px] bg-[#f4f4f1] border border-[#d1d1ca] hover:border-[#121315] rounded-md flex items-center justify-center text-[#121315] cursor-pointer"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <div className="relative flex-1">
+                  <input
+                    id="quantity-m3"
+                    type="number"
+                    step="0.5"
+                    min="0.5"
+                    max="15"
+                    required
+                    value={quantity}
+                    onChange={(e) => setQuantity(e.target.value)}
+                    className="w-full min-h-[48px] px-4 pr-12 py-2.5 font-mono text-lg font-bold text-center bg-[#fafaf8] border border-[#d1d1ca] rounded-md text-[#121315] focus:outline-none focus:bg-white focus:border-[#121315] tabular-nums"
+                  />
+                  <span className="font-mono text-xs font-semibold text-zinc-500 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none">
+                    m³
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => stepQuantity(0.5)}
+                  aria-label="Increase volume by 0.5 m3"
+                  className="min-h-[48px] min-w-[48px] bg-[#f4f4f1] border border-[#d1d1ca] hover:border-[#121315] rounded-md flex items-center justify-center text-[#121315] cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Optional Driver Mobile & Mix Note */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label htmlFor="driver-mobile" className="block text-xs font-bold text-[#121315]">
+                  Driver Mobile <span className="font-normal text-zinc-500">(Optional)</span>
+                </label>
+                <input
+                  id="driver-mobile"
+                  type="tel"
+                  placeholder="+91 98201 00000"
+                  value={driverMobile}
+                  onChange={(e) => setDriverMobile(e.target.value)}
+                  maxLength={24}
+                  className="w-full min-h-[46px] px-3.5 py-2.5 font-mono text-sm bg-[#fafaf8] border border-[#d1d1ca] rounded-md focus:outline-none focus:bg-white focus:border-[#121315]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="dispatch-notes" className="block text-xs font-bold text-[#121315]">
+                  Mix Grade / Slump <span className="font-normal text-zinc-500">(Optional)</span>
+                </label>
+                <input
+                  id="dispatch-notes"
+                  type="text"
+                  placeholder="M40 · Slump 140mm"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  maxLength={200}
+                  className="w-full min-h-[46px] px-3.5 py-2.5 text-sm bg-[#fafaf8] border border-[#d1d1ca] rounded-md focus:outline-none focus:bg-white focus:border-[#121315]"
+                />
+              </div>
+            </div>
+
+            {error && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-md text-sm text-red-800">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting || isMixerLocked || !normalizedInputTm}
+              className="w-full min-h-[56px] px-6 py-3.5 bg-[#e54d2e] hover:bg-[#c93d20] text-white text-base font-display font-bold tracking-[0.02em] rounded-md active:scale-[0.995] disabled:opacity-45 disabled:cursor-not-allowed transition-all duration-150 flex items-center justify-center gap-2.5 cursor-pointer"
+            >
+              <Send className="w-4 h-4" />
+              <span>{submitting ? 'DISPATCHING...' : 'DISPATCH TM'}</span>
+            </button>
+          </form>
+        </section>
+      </div>
+
+      {/* Right Column: Plant Dispatch Log */}
+      <aside className="lg:col-span-5 bg-white border border-[#e4e4df] rounded-lg overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#e4e4df] flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-bold text-[#121315]">
+              Plant Dispatch Log · <span className="font-mono">{activePlant.id}</span>
+            </h2>
+            <p className="text-xs text-zinc-500">Live status of recent loads from this plant</p>
+          </div>
+          <span className="font-mono text-xs text-zinc-500 tabular-nums">
+            {plantTrips.length} loads
+          </span>
+        </div>
+
+        {plantTrips.length === 0 ? (
+          <div className="p-10 text-center space-y-1.5">
+            <div className="text-sm font-semibold text-[#121315]">
+              No loads dispatched from {activePlant.id}
+            </div>
+            <p className="text-xs text-zinc-500">
+              Enter a TM registration plate and tap <strong>DISPATCH TM</strong> to log the first
+              trip.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-[#efefe9]">
+            {plantTrips.map((trip) => (
+              <div
+                key={trip.id}
+                className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[#fafaf8] transition-colors"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-sm font-bold text-[#121315]">
+                      {trip.tmNumber}
+                    </span>
+                    <span className="text-zinc-300" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="font-mono text-xs font-semibold text-zinc-700 tabular-nums">
+                      {trip.quantityM3.toFixed(1)} m³
+                    </span>
+                  </div>
+                  <div className="text-xs text-zinc-500 mt-0.5 truncate">
+                    <span className="font-mono">{trip.tripCode}</span> ·{' '}
+                    <span className="font-mono tabular-nums">
+                      {formatShortTime(new Date(trip.dispatchedAt))}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <div
+                    className={`text-xs font-semibold ${
+                      trip.status === 'IN_TRANSIT'
+                        ? 'text-blue-700'
+                        : trip.status === 'ARRIVED'
+                          ? 'text-indigo-700'
+                          : 'text-emerald-700'
+                    }`}
+                  >
+                    {trip.status === 'IN_TRANSIT'
+                      ? 'In Transit'
+                      : trip.status === 'ARRIVED'
+                        ? `At ${trip.unloadingPointId}`
+                        : 'Completed'}
+                  </div>
+                  {trip.unloadingPointName && (
+                    <div className="text-[11px] text-zinc-500 truncate max-w-[130px]">
+                      {trip.unloadingPointName}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}
