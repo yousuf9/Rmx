@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { ArrowUpRight, Check, Copy, Link2, Search } from 'lucide-react';
 import { RMX_PLANTS, UNLOADING_POINTS } from '../constants/stations';
 import type { MixerRecord } from '../types/domain';
@@ -60,21 +61,22 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
   return (
     <div className="space-y-6">
       {/* Fleet Utilization Summary & Lock Ledger */}
-      <section className="bg-white border border-[#e4e4df] rounded-lg overflow-hidden">
-        <div className="p-5 sm:p-6 border-b border-[#e4e4df] space-y-5">
+      <section className="bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
+        <div className="h-[3px] w-full bg-adani-spectrum" aria-hidden="true" />
+        <div className="p-5 sm:p-6 border-b border-[#dce4f0] space-y-5">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
             <div>
-              <h1 className="text-lg font-bold text-[#121315] tracking-[-0.02em]">
+              <h1 className="text-lg font-bold text-[#071936] tracking-[-0.02em]">
                 Transit Mixer Fleet Lock Ledger
               </h1>
-              <p className="text-xs text-zinc-500 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 Every mixer locks atomically during transit and unloading, then unlocks for dispatch
                 from any RMX plant once closed.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-center gap-1 p-1 bg-[#f4f4f1] rounded-md">
+              <div className="flex items-center gap-1 p-1 bg-[#f3f6fb] rounded-md">
                 {(
                   [
                     { id: 'ALL', label: `All (${mixers.length})` },
@@ -89,8 +91,8 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
                     onClick={() => setFleetFilter(tab.id)}
                     className={`px-3 py-1.5 text-xs font-medium rounded-[5px] transition-colors whitespace-nowrap cursor-pointer ${
                       fleetFilter === tab.id
-                        ? 'bg-white text-[#121315] font-semibold shadow-2xs'
-                        : 'text-zinc-600 hover:text-[#121315]'
+                        ? 'bg-white text-[#071936] font-semibold shadow-2xs'
+                        : 'text-slate-600 hover:text-[#071936]'
                     }`}
                   >
                     {tab.label}
@@ -99,13 +101,13 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
               </div>
 
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={fleetSearch}
                   onChange={(e) => setFleetSearch(e.target.value)}
                   placeholder="Search TM..."
-                  className="w-44 min-h-[36px] pl-8.5 pr-3 py-1.5 text-xs bg-[#f4f4f1] border border-[#e4e4df] rounded-md focus:outline-none focus:bg-white focus:border-[#121315]"
+                  className="w-44 min-h-[36px] pl-8.5 pr-3 py-1.5 text-xs bg-[#f3f6fb] border border-[#dce4f0] rounded-md focus:outline-none focus:bg-white focus:border-[#0b74b0]"
                 />
               </div>
             </div>
@@ -113,35 +115,41 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
 
           {mixers.length > 0 && (
             <div className="space-y-1.5">
-              <div className="w-full h-2 bg-[#efefe9] rounded-full overflow-hidden flex">
-                <div
-                  className="h-full bg-emerald-600 transition-all duration-300"
-                  style={{ width: `${counts.availablePct}%` }}
+              <div className="w-full h-2.5 bg-[#eaf0f8] rounded-full overflow-hidden flex">
+                <motion.div
+                  initial={false}
+                  animate={{ width: `${counts.availablePct}%` }}
+                  transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+                  className="h-full bg-emerald-600"
                 />
-                <div
-                  className="h-full bg-[#121315] transition-all duration-300"
-                  style={{ width: `${counts.inTransitPct}%` }}
+                <motion.div
+                  initial={false}
+                  animate={{ width: `${counts.inTransitPct}%` }}
+                  transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+                  className="h-full bg-[#0b74b0]"
                 />
-                <div
-                  className="h-full bg-indigo-600 transition-all duration-300"
-                  style={{ width: `${counts.arrivedPct}%` }}
+                <motion.div
+                  initial={false}
+                  animate={{ width: `${counts.arrivedPct}%` }}
+                  transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+                  className="h-full bg-[#75479c]"
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-zinc-500 font-mono tabular-nums">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-slate-500 font-mono tabular-nums">
                 <span className="text-emerald-700 font-semibold">
                   {counts.available} available
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="text-[#121315] font-semibold">{counts.inTransit} in transit</span>
+                <span className="text-[#0b74b0] font-semibold">{counts.inTransit} in transit</span>
                 <span aria-hidden="true">·</span>
-                <span className="text-indigo-700 font-semibold">{counts.arrived} unloading</span>
+                <span className="text-[#75479c] font-semibold">{counts.arrived} unloading</span>
               </div>
             </div>
           )}
         </div>
 
         {filteredMixers.length === 0 ? (
-          <div className="p-12 text-center text-sm text-zinc-500">
+          <div className="p-12 text-center text-sm text-slate-500">
             No transit mixers registered in the fleet yet. Mixers register automatically upon first
             dispatch.
           </div>
@@ -149,7 +157,7 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-[13.5px]">
               <thead>
-                <tr className="border-b border-[#e4e4df] bg-[#fafaf8] text-[11.5px] font-semibold text-zinc-500">
+                <tr className="border-b border-[#dce4f0] bg-[#f7f9fc] text-[11.5px] font-semibold text-slate-500">
                   <th className="py-3 px-5">TM Plate</th>
                   <th className="py-3 px-4">Lock State</th>
                   <th className="py-3 px-4">Active Trip</th>
@@ -159,10 +167,10 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
                   <th className="py-3 px-5 text-right">Cumulative m³</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#efefe9]">
+              <tbody className="divide-y divide-[#eaf0f8]">
                 {filteredMixers.map((mixer) => (
-                  <tr key={mixer.tmId} className="hover:bg-[#fafaf8] transition-colors">
-                    <td className="py-3 px-5 font-mono font-bold text-[#121315]">
+                  <tr key={mixer.tmId} className="hover:bg-[#f7faff] transition-colors">
+                    <td className="py-3 px-5 font-mono font-bold text-[#071936]">
                       {mixer.tmNumber}
                     </td>
                     <td className="py-3 px-4">
@@ -171,8 +179,8 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
                           mixer.status === 'AVAILABLE'
                             ? 'text-emerald-700'
                             : mixer.status === 'IN_TRANSIT'
-                              ? 'text-blue-700'
-                              : 'text-indigo-700'
+                              ? 'text-[#0b74b0]'
+                              : 'text-[#75479c]'
                         }`}
                       >
                         {mixer.status === 'AVAILABLE'
@@ -182,19 +190,19 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
                             : 'Locked · Unloading'}
                       </span>
                     </td>
-                    <td className="py-3 px-4 font-mono text-xs text-zinc-600">
+                    <td className="py-3 px-4 font-mono text-xs text-slate-600">
                       {mixer.activeTripId || '—'}
                     </td>
-                    <td className="py-3 px-4 font-mono text-xs font-medium text-[#121315]">
+                    <td className="py-3 px-4 font-mono text-xs font-medium text-[#071936]">
                       {mixer.lastPlantId || '—'}
                     </td>
-                    <td className="py-3 px-4 font-mono text-xs font-medium text-[#121315]">
+                    <td className="py-3 px-4 font-mono text-xs font-medium text-[#071936]">
                       {mixer.lastPointId || '—'}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-zinc-700">
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
                       {mixer.totalTrips}
                     </td>
-                    <td className="py-3 px-5 text-right font-mono font-bold tabular-nums text-[#121315]">
+                    <td className="py-3 px-5 text-right font-mono font-bold tabular-nums text-[#071936]">
                       {mixer.totalVolumeM3.toFixed(1)}
                     </td>
                   </tr>
@@ -206,15 +214,15 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
       </section>
 
       {/* Direct Zero-Login Station Links Directory */}
-      <section className="bg-white border border-[#e4e4df] rounded-lg overflow-hidden">
-        <div className="p-5 sm:px-6 border-b border-[#e4e4df] flex items-center justify-between gap-4">
+      <section className="bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
+        <div className="p-5 sm:px-6 border-b border-[#dce4f0] flex items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <Link2 className="w-4 h-4 text-[#e54d2e] shrink-0 mt-0.5" />
+            <Link2 className="w-4 h-4 text-[#0b74b0] shrink-0 mt-0.5" />
             <div>
-              <h2 className="text-base font-bold text-[#121315]">
+              <h2 className="text-base font-bold text-[#071936]">
                 Direct Station Links · Zero-Login Auto-Identification
               </h2>
-              <p className="text-xs text-zinc-500 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 Bookmark or print a station URL at each RMX batching cabin or pump bay so the
                 station opens pre-locked with zero sign-in friction.
               </p>
@@ -222,24 +230,24 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#e4e4df]">
+        <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#dce4f0]">
           <div className="p-5 sm:p-6 space-y-3">
-            <h3 className="text-xs font-bold text-zinc-500">10 RMX Dispatch Plants</h3>
-            <div className="divide-y divide-[#efefe9]">
+            <h3 className="text-xs font-bold text-slate-500">10 RMX Dispatch Plants</h3>
+            <div className="divide-y divide-[#eaf0f8]">
               {RMX_PLANTS.map((plant) => (
                 <div
                   key={plant.id}
                   className="py-2.5 flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0">
-                    <span className="font-mono font-bold text-[#121315]">{plant.id}</span>
-                    <span className="text-zinc-600"> · {plant.name}</span>
+                    <span className="font-mono font-bold text-[#071936]">{plant.id}</span>
+                    <span className="text-slate-600"> · {plant.name}</span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => onOpenStation(plant.id)}
-                      className="min-h-[32px] px-2.5 py-1 font-medium text-[#121315] bg-[#f4f4f1] hover:bg-zinc-200/80 rounded-md transition-colors inline-flex items-center gap-1 cursor-pointer"
+                      className="min-h-[32px] px-2.5 py-1 font-medium text-[#071936] bg-[#f3f6fb] hover:bg-[#e7effa] rounded-md transition-colors inline-flex items-center gap-1 cursor-pointer"
                     >
                       <span>Open</span>
                       <ArrowUpRight className="w-3 h-3" />
@@ -247,7 +255,7 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
                     <button
                       type="button"
                       onClick={() => void handleCopyLink(plant.id)}
-                      className="min-h-[32px] px-2.5 py-1 font-semibold text-[#e54d2e] bg-[#e54d2e]/[0.08] hover:bg-[#e54d2e]/[0.15] rounded-md transition-colors inline-flex items-center gap-1 cursor-pointer"
+                      className="min-h-[32px] px-2.5 py-1 font-semibold text-[#0b74b0] bg-[#0b74b0]/10 hover:bg-[#0b74b0]/18 rounded-md transition-colors inline-flex items-center gap-1 cursor-pointer"
                     >
                       {copiedId === plant.id ? (
                         <>
@@ -268,22 +276,22 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
           </div>
 
           <div className="p-5 sm:p-6 space-y-3">
-            <h3 className="text-xs font-bold text-zinc-500">5 Unloading Points</h3>
-            <div className="divide-y divide-[#efefe9]">
+            <h3 className="text-xs font-bold text-slate-500">5 Unloading Points</h3>
+            <div className="divide-y divide-[#eaf0f8]">
               {UNLOADING_POINTS.map((point) => (
                 <div
                   key={point.id}
                   className="py-2.5 flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0">
-                    <span className="font-mono font-bold text-[#121315]">{point.id}</span>
-                    <span className="text-zinc-600"> · {point.name}</span>
+                    <span className="font-mono font-bold text-[#071936]">{point.id}</span>
+                    <span className="text-slate-600"> · {point.name}</span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => onOpenStation(point.id)}
-                      className="min-h-[32px] px-2.5 py-1 font-medium text-[#121315] bg-[#f4f4f1] hover:bg-zinc-200/80 rounded-md transition-colors inline-flex items-center gap-1 cursor-pointer"
+                      className="min-h-[32px] px-2.5 py-1 font-medium text-[#071936] bg-[#f3f6fb] hover:bg-[#e7effa] rounded-md transition-colors inline-flex items-center gap-1 cursor-pointer"
                     >
                       <span>Open</span>
                       <ArrowUpRight className="w-3 h-3" />
@@ -291,7 +299,7 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
                     <button
                       type="button"
                       onClick={() => void handleCopyLink(point.id)}
-                      className="min-h-[32px] px-2.5 py-1 font-semibold text-[#e54d2e] bg-[#e54d2e]/[0.08] hover:bg-[#e54d2e]/[0.15] rounded-md transition-colors inline-flex items-center gap-1 cursor-pointer"
+                      className="min-h-[32px] px-2.5 py-1 font-semibold text-[#75479c] bg-[#75479c]/10 hover:bg-[#75479c]/18 rounded-md transition-colors inline-flex items-center gap-1 cursor-pointer"
                     >
                       {copiedId === point.id ? (
                         <>

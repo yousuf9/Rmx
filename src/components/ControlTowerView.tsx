@@ -10,7 +10,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   formatDuration,
   formatShortTime,
@@ -26,6 +26,7 @@ import {
 } from '../lib/api';
 import type { ProjectConfig, TripRecord } from '../types/domain';
 import { LiveOdometer, WallboardOverlay, WallboardTriggerButton } from './LiveOdometer';
+import { LiveTransitFlowGraphic } from './LiveTransitFlowGraphic';
 
 interface ControlTowerViewProps {
   trips: TripRecord[];
@@ -361,7 +362,7 @@ export function ControlTowerView({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `mixflow-trips-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `adani-mixflow-trips-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -370,14 +371,29 @@ export function ControlTowerView({
 
   return (
     <div className="space-y-6">
-      {/* Dominant Focal Anchor: Deep Basalt Pour Command & Live Display Counter */}
-      <section className="bg-[#121315] text-zinc-100 rounded-lg border border-zinc-800 overflow-hidden">
-        <div className="p-5 sm:p-7 space-y-6">
+      {/* Dominant Focal Anchor: Adani Cement Executive Pour Command Hero & Live Rolling Display */}
+      <section className="relative bg-[#071936] text-blue-50 rounded-lg border border-[#14305c] overflow-hidden shadow-sm">
+        {/* Bespoke Twilight Batching Plant & Transit Mixer Photography with Measured Navy Contrast Scrim */}
+        <img
+          src="/src/assets/images/adani_pour_hero_1796709447164.jpg"
+          alt="Concrete batching plant and transit mixer fleet staged for continuous concrete pour"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover object-center opacity-45 pointer-events-none select-none"
+        />
+        <div
+          className="absolute inset-0 bg-gradient-to-r from-[#071936]/96 via-[#071936]/88 to-[#071936]/68 pointer-events-none"
+          aria-hidden="true"
+        />
+
+        {/* Signature Adani Tricolor Spectrum Accent */}
+        <div className="relative z-10 h-[3px] w-full bg-adani-spectrum" aria-hidden="true" />
+
+        <div className="relative z-10 p-5 sm:p-7 space-y-6">
           {/* Header Row */}
           <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
             <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-zinc-400">
-                <span className="inline-flex items-center gap-1.5 text-zinc-200 font-medium">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-blue-200/80">
+                <span className="inline-flex items-center gap-1.5 text-white font-semibold">
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
                       streamConnected ? 'bg-emerald-400' : 'bg-amber-400'
@@ -387,7 +403,7 @@ export function ControlTowerView({
                   <span>{streamConnected ? 'Live Stream' : 'Reconnecting'}</span>
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="font-mono text-zinc-300 tabular-nums">
+                <span className="font-mono text-sky-300 tabular-nums font-medium">
                   {formatShortTime(new Date(nowMs))}
                 </span>
                 <span aria-hidden="true">·</span>
@@ -402,21 +418,22 @@ export function ControlTowerView({
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {trips.length === 0 && !loading && (
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.97 }}
                   onClick={handleSeedDemo}
                   disabled={seeding}
-                  className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-[#e54d2e] hover:bg-[#c93d20] rounded-md transition-colors duration-150 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-adani-spectrum hover:brightness-110 rounded-md transition-all duration-150 flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
                 >
                   <Database className="w-3.5 h-3.5" />
                   <span>{seeding ? 'Loading Shift...' : 'Load Demo Shift'}</span>
-                </button>
+                </motion.button>
               )}
               <WallboardTriggerButton onClick={() => setWallboardOpen(true)} />
               <button
                 type="button"
                 onClick={handleExportCsv}
-                className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-zinc-200 bg-white/[0.06] border border-zinc-700/80 hover:bg-white/[0.11] rounded-md transition-colors duration-150 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-blue-100 bg-[#0b2349]/80 border border-white/15 hover:bg-[#103063] rounded-md transition-colors duration-150 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Export CSV</span>
@@ -424,7 +441,7 @@ export function ControlTowerView({
               <button
                 type="button"
                 onClick={() => setShowSlaModal(true)}
-                className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-zinc-200 bg-white/[0.06] border border-zinc-700/80 hover:bg-white/[0.11] rounded-md transition-colors duration-150 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-blue-100 bg-[#0b2349]/80 border border-white/15 hover:bg-[#103063] rounded-md transition-colors duration-150 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span>SLA &amp; PIN</span>
@@ -433,7 +450,7 @@ export function ControlTowerView({
                 <button
                   type="button"
                   onClick={() => setConfirmReset(true)}
-                  className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-red-400 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-blue-200/75 hover:text-rose-300 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Clear Shift</span>
@@ -445,14 +462,14 @@ export function ControlTowerView({
                     type="button"
                     disabled={resetting}
                     onClick={handleResetShift}
-                    className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-red-600 rounded-md hover:bg-red-700 whitespace-nowrap cursor-pointer"
+                    className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-[#bd3861] rounded-md hover:bg-[#a12d51] whitespace-nowrap cursor-pointer"
                   >
                     {resetting ? 'Clearing...' : 'Confirm Clear'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmReset(false)}
-                    className="min-h-[38px] px-2.5 py-1.5 text-xs font-medium text-zinc-400 hover:text-white cursor-pointer"
+                    className="min-h-[38px] px-2.5 py-1.5 text-xs font-medium text-blue-200 hover:text-white cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -462,16 +479,16 @@ export function ControlTowerView({
           </div>
 
           {bannerError && (
-            <div className="p-3 bg-red-950/70 border border-red-800 rounded-md text-xs text-red-200">
+            <div className="p-3 bg-rose-950/80 border border-rose-500/40 rounded-md text-xs text-rose-100">
               {bannerError}
             </div>
           )}
 
-          {/* Animated Rolling-Digit Pour Counter + Graduated Scale */}
+          {/* Animated Rolling-Digit Pour Counter + Graduated Spectrum Scale */}
           <div className="space-y-4">
             <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
               <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-zinc-400">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-sky-300/90">
                   Live Concrete Placed Counter
                 </div>
                 <div className="flex flex-wrap items-baseline gap-3">
@@ -482,16 +499,16 @@ export function ControlTowerView({
                     mechanicalCells
                     className="text-3xl sm:text-4xl lg:text-[42px] font-bold text-white tracking-tight"
                   />
-                  <span className="text-sm text-zinc-400">
+                  <span className="text-sm text-blue-200/85">
                     m³ placed of{' '}
-                    <strong className="font-mono text-zinc-200 tabular-nums">
+                    <strong className="font-mono text-white tabular-nums">
                       {config.targetVolumeM3.toLocaleString()} m³
                     </strong>
                   </span>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-mono tabular-nums text-zinc-400">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-mono tabular-nums text-blue-200/85">
                 <span className="inline-flex items-baseline gap-1">
                   <LiveOdometer
                     value={metrics.progressPct}
@@ -504,13 +521,13 @@ export function ControlTowerView({
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-baseline gap-1">
-                  <strong className="text-amber-400">+</strong>
+                  <strong className="text-sky-300">+</strong>
                   <LiveOdometer
                     value={metrics.activeM3}
                     decimals={1}
-                    className="text-amber-400 font-bold"
+                    className="text-sky-300 font-bold"
                   />
-                  <strong className="text-amber-400">m³</strong>
+                  <strong className="text-sky-300">m³</strong>
                   <span>in pipeline</span>
                 </span>
                 <span aria-hidden="true">·</span>
@@ -518,39 +535,39 @@ export function ControlTowerView({
                   <LiveOdometer
                     value={metrics.remainingM3}
                     decimals={1}
-                    className="text-zinc-200 font-semibold"
+                    className="text-blue-100 font-semibold"
                   />
                   <span>m³ remaining</span>
                 </span>
               </div>
             </div>
 
-            {/* Dual-Layer Precision Track with Animated Motion Fill & Ruler Ticks */}
+            {/* Dual-Layer Precision Track with Adani Spectrum Fill & Animated Pipeline Hatch */}
             <div className="space-y-1.5">
-              <div className="w-full h-3.5 bg-zinc-800/90 rounded-[4px] overflow-hidden relative">
+              <div className="w-full h-4 bg-[#0d2752]/90 border border-white/10 rounded-[5px] overflow-hidden relative">
                 {metrics.activeM3 > 0 && (
                   <motion.div
                     initial={false}
-                    animate={{ width: `${Math.max(metrics.committedPct, 1.5)}%` }}
-                    transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                    animate={{ width: `${Math.max(metrics.committedPct, 1.8)}%` }}
+                    transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
                     className="h-full bg-pipeline-hatch absolute left-0 top-0"
                   />
                 )}
                 <motion.div
                   initial={false}
                   animate={{ width: `${metrics.progressPct}%` }}
-                  transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                  className="h-full bg-white absolute left-0 top-0"
+                  transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
+                  className="h-full bg-adani-spectrum absolute left-0 top-0"
                 />
                 <div className="absolute inset-0 grid grid-cols-4 pointer-events-none">
-                  <div className="border-r border-[#121315]/50" />
-                  <div className="border-r border-[#121315]/50" />
-                  <div className="border-r border-[#121315]/50" />
+                  <div className="border-r border-[#071936]/55" />
+                  <div className="border-r border-[#071936]/55" />
+                  <div className="border-r border-[#071936]/55" />
                   <div />
                 </div>
               </div>
 
-              <div className="flex items-center justify-between font-mono text-[10.5px] text-zinc-500 tabular-nums">
+              <div className="flex items-center justify-between font-mono text-[10.5px] text-blue-200/65 tabular-nums">
                 <span>0 m³</span>
                 <span className="hidden sm:inline">
                   {Math.round(quarterVol).toLocaleString()} m³
@@ -566,15 +583,15 @@ export function ControlTowerView({
         </div>
 
         {/* 4-Column Animated Rolling Telemetry Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-zinc-800 divide-y lg:divide-y-0 divide-x divide-zinc-800 bg-[#17191d]">
+        <div className="relative z-10 grid grid-cols-2 lg:grid-cols-4 border-t border-white/12 divide-y lg:divide-y-0 divide-x divide-white/12 bg-[#06142c]/92 backdrop-blur-xs">
           <div className="px-5 py-4">
-            <div className="text-[11.5px] font-medium text-zinc-400">In Transit</div>
+            <div className="text-[11.5px] font-medium text-blue-200/75">In Transit</div>
             <div className="mt-1.5 flex items-baseline justify-between gap-2">
               <LiveOdometer
                 value={metrics.inTransitCount}
-                className="text-2xl font-bold text-white"
+                className="text-2xl font-bold text-sky-300"
               />
-              <span className="font-mono text-xs text-zinc-400 tabular-nums inline-flex items-baseline gap-1">
+              <span className="font-mono text-xs text-blue-200/80 tabular-nums inline-flex items-baseline gap-1">
                 <LiveOdometer value={metrics.inTransitM3} decimals={1} />
                 <span>m³</span>
               </span>
@@ -583,22 +600,22 @@ export function ControlTowerView({
 
           <div
             className={`px-5 py-4 transition-colors ${
-              metrics.overdueCount > 0 ? 'bg-red-950/45' : ''
+              metrics.overdueCount > 0 ? 'bg-[#bd3861]/22' : ''
             }`}
           >
-            <div className="text-[11.5px] font-medium text-zinc-400">
+            <div className="text-[11.5px] font-medium text-blue-200/75">
               Overdue (&ge;{config.overdueMinutes}m)
             </div>
             <div className="mt-1.5 flex items-baseline justify-between gap-2">
               <LiveOdometer
                 value={metrics.overdueCount}
                 className={`text-2xl font-bold ${
-                  metrics.overdueCount > 0 ? 'text-red-400' : 'text-white'
+                  metrics.overdueCount > 0 ? 'text-rose-300' : 'text-white'
                 }`}
               />
               <span
                 className={`text-xs font-medium ${
-                  metrics.overdueCount > 0 ? 'text-red-300' : 'text-zinc-500'
+                  metrics.overdueCount > 0 ? 'text-rose-200' : 'text-blue-300/65'
                 }`}
               >
                 {metrics.overdueCount > 0 ? 'Past SLA' : 'Within SLA'}
@@ -607,13 +624,13 @@ export function ControlTowerView({
           </div>
 
           <div className="px-5 py-4">
-            <div className="text-[11.5px] font-medium text-zinc-400">Unloading On Site</div>
+            <div className="text-[11.5px] font-medium text-blue-200/75">Unloading On Site</div>
             <div className="mt-1.5 flex items-baseline justify-between gap-2">
               <LiveOdometer
                 value={metrics.arrivedCount}
-                className="text-2xl font-bold text-white"
+                className="text-2xl font-bold text-purple-300"
               />
-              <span className="font-mono text-xs text-zinc-400 tabular-nums inline-flex items-baseline gap-1">
+              <span className="font-mono text-xs text-blue-200/80 tabular-nums inline-flex items-baseline gap-1">
                 <LiveOdometer value={metrics.arrivedM3} decimals={1} />
                 <span>m³</span>
               </span>
@@ -621,13 +638,13 @@ export function ControlTowerView({
           </div>
 
           <div className="px-5 py-4">
-            <div className="text-[11.5px] font-medium text-zinc-400">Completed Loads</div>
+            <div className="text-[11.5px] font-medium text-blue-200/75">Completed Loads</div>
             <div className="mt-1.5 flex items-baseline justify-between gap-2">
               <LiveOdometer
                 value={metrics.completedCount}
                 className="text-2xl font-bold text-emerald-400"
               />
-              <span className="font-mono text-xs text-zinc-400 tabular-nums inline-flex items-baseline gap-1">
+              <span className="font-mono text-xs text-blue-200/80 tabular-nums inline-flex items-baseline gap-1">
                 <LiveOdometer value={metrics.completedM3} decimals={1} />
                 <span>m³</span>
               </span>
@@ -636,34 +653,50 @@ export function ControlTowerView({
         </div>
       </section>
 
-      {/* Overdue Alert Strip (Actionable, High-Contrast, Zero Clutter) */}
-      {metrics.overdueCount > 0 && (
-        <div className="bg-red-50 border border-red-200 rounded-lg px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-start sm:items-center gap-3">
-            <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5 sm:mt-0" />
-            <div className="text-sm text-red-950">
-              <strong>
-                {metrics.overdueCount} transit {metrics.overdueCount === 1 ? 'mixer has' : 'mixers have'}{' '}
-                exceeded the {config.overdueMinutes}-minute workability SLA.
-              </strong>{' '}
-              Highlighted at the top of the dispatch board below.
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('OVERDUE')}
-            className="min-h-[36px] px-3.5 py-1.5 text-xs font-semibold text-red-900 bg-white border border-red-300 rounded-md hover:bg-red-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+      {/* Overdue Alert Strip (Animated Entrance) */}
+      <AnimatePresence>
+        {metrics.overdueCount > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="bg-rose-50 border border-rose-200 rounded-lg px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
           >
-            Isolate Overdue ({metrics.overdueCount})
-          </button>
-        </div>
-      )}
+            <div className="flex items-start sm:items-center gap-3">
+              <AlertTriangle className="w-4 h-4 text-[#bd3861] shrink-0 mt-0.5 sm:mt-0" />
+              <div className="text-sm text-rose-950">
+                <strong>
+                  {metrics.overdueCount} transit{' '}
+                  {metrics.overdueCount === 1 ? 'mixer has' : 'mixers have'} exceeded the{' '}
+                  {config.overdueMinutes}-minute workability SLA.
+                </strong>{' '}
+                Highlighted at the top of the dispatch board below.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('OVERDUE')}
+              className="min-h-[36px] px-3.5 py-1.5 text-xs font-semibold text-[#bd3861] bg-white border border-rose-300 rounded-md hover:bg-rose-100/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Isolate Overdue ({metrics.overdueCount})
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Interactive Live Concrete Supply Corridor SVG Graphic (10 RMX Plants -> 5 Unloading Bays) */}
+      <LiveTransitFlowGraphic
+        trips={enrichedTrips}
+        onSelectPlant={(id) => setPlantFilter(plantFilter === id ? 'ALL' : id)}
+        onSelectPoint={(id) => setPointFilter(pointFilter === id ? 'ALL' : id)}
+      />
 
       {/* Live Transit & Receipt Ledger */}
-      <section className="bg-white border border-[#e4e4df] rounded-lg overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#e4e4df] flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5">
+      <section className="bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
+        <div className="px-5 py-4 border-b border-[#dce4f0] flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5">
           {/* Functional Segmented Status Tabs */}
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-[#f4f4f1] rounded-md w-fit">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-[#f3f6fb] rounded-md w-fit">
             {(
               [
                 { id: 'ACTIVE', label: `Active (${metrics.inTransitCount + metrics.arrivedCount})` },
@@ -680,8 +713,8 @@ export function ControlTowerView({
                 onClick={() => setStatusFilter(tab.id)}
                 className={`px-3 py-1.5 text-xs font-medium rounded-[5px] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
                   statusFilter === tab.id
-                    ? 'bg-white text-[#121315] font-semibold shadow-2xs'
-                    : 'text-zinc-600 hover:text-[#121315]'
+                    ? 'bg-white text-[#071936] font-semibold shadow-2xs'
+                    : 'text-slate-600 hover:text-[#071936]'
                 }`}
               >
                 {tab.label}
@@ -692,13 +725,13 @@ export function ControlTowerView({
           {/* Search & Station Filters */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search TM plate or Trip ID..."
-                className="w-full sm:w-56 min-h-[38px] pl-8.5 pr-3 py-1.5 text-xs font-medium bg-[#f4f4f1] border border-[#e4e4df] rounded-md focus:outline-none focus:bg-white focus:border-[#121315]"
+                className="w-full sm:w-56 min-h-[38px] pl-8.5 pr-3 py-1.5 text-xs font-medium bg-[#f3f6fb] border border-[#dce4f0] rounded-md focus:outline-none focus:bg-white focus:border-[#0b74b0]"
               />
             </div>
 
@@ -706,7 +739,7 @@ export function ControlTowerView({
               value={plantFilter}
               onChange={(e) => setPlantFilter(e.target.value)}
               aria-label="Filter by RMX Plant"
-              className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-zinc-700 bg-white border border-[#e4e4df] rounded-md focus:outline-none focus:border-[#121315]"
+              className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-[#dce4f0] rounded-md focus:outline-none focus:border-[#0b74b0]"
             >
               <option value="ALL">All 10 RMX Plants</option>
               {RMX_PLANTS.map((p) => (
@@ -720,7 +753,7 @@ export function ControlTowerView({
               value={pointFilter}
               onChange={(e) => setPointFilter(e.target.value)}
               aria-label="Filter by Unloading Point"
-              className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-zinc-700 bg-white border border-[#e4e4df] rounded-md focus:outline-none focus:border-[#121315]"
+              className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-[#dce4f0] rounded-md focus:outline-none focus:border-[#0b74b0]"
             >
               <option value="ALL">All 5 Unloading Points</option>
               {UNLOADING_POINTS.map((u) => (
@@ -735,19 +768,19 @@ export function ControlTowerView({
         {loading ? (
           <div className="p-6 space-y-2.5">
             {[1, 2, 3, 4].map((row) => (
-              <div key={row} className="h-12 bg-zinc-100 rounded-md" />
+              <div key={row} className="h-12 bg-slate-100 rounded-md" />
             ))}
           </div>
         ) : filteredTrips.length === 0 ? (
           <div className="px-6 py-16 text-center space-y-3">
-            <h3 className="text-base font-bold text-[#121315]">
+            <h3 className="text-base font-bold text-[#071936]">
               {trips.length === 0
-                ? 'Ready for continuous pour dispatch'
+                ? 'Ready for continuous concrete pour dispatch'
                 : 'No trips match the active filters'}
             </h3>
-            <p className="text-sm text-zinc-500 max-w-md mx-auto">
+            <p className="text-sm text-slate-500 max-w-md mx-auto">
               {trips.length === 0
-                ? 'Dispatch the first transit mixer from any of the 10 RMX plants or load a sample shift to inspect live transit timers and overdue alerts.'
+                ? 'Dispatch the first transit mixer from any of the 10 RMX plants or load a sample shift to inspect live transit timers and corridor flow.'
                 : 'Adjust the status tab, plant selector, or TM registration search above.'}
             </p>
             {trips.length === 0 && (
@@ -755,7 +788,7 @@ export function ControlTowerView({
                 <button
                   type="button"
                   onClick={() => onNavigateTab('dispatch')}
-                  className="min-h-[42px] px-5 py-2 text-sm font-semibold text-white bg-[#e54d2e] hover:bg-[#c93d20] rounded-md transition-colors cursor-pointer"
+                  className="min-h-[42px] px-5 py-2 text-sm font-semibold text-white bg-adani-spectrum hover:brightness-110 rounded-md transition-all cursor-pointer"
                 >
                   Dispatch First TM
                 </button>
@@ -763,7 +796,7 @@ export function ControlTowerView({
                   type="button"
                   onClick={handleSeedDemo}
                   disabled={seeding}
-                  className="min-h-[42px] px-5 py-2 text-sm font-medium text-[#121315] bg-[#f4f4f1] border border-[#d1d1ca] hover:bg-zinc-200/70 rounded-md transition-colors cursor-pointer"
+                  className="min-h-[42px] px-5 py-2 text-sm font-medium text-[#071936] bg-[#f3f6fb] border border-[#c6d4e8] hover:bg-[#e7effa] rounded-md transition-colors cursor-pointer"
                 >
                   {seeding ? 'Loading Shift...' : 'Load Demo Shift'}
                 </button>
@@ -774,7 +807,7 @@ export function ControlTowerView({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#e4e4df] bg-[#fafaf8] text-[11.5px] font-semibold text-zinc-500">
+                <tr className="border-b border-[#dce4f0] bg-[#f7f9fc] text-[11.5px] font-semibold text-slate-500">
                   <th className="py-3 px-5 whitespace-nowrap">TM Plate / Trip ID</th>
                   <th className="py-3 px-4 whitespace-nowrap">State</th>
                   <th className="py-3 px-4 whitespace-nowrap">Origin RMX Plant</th>
@@ -785,7 +818,7 @@ export function ControlTowerView({
                   <th className="py-3 px-5 whitespace-nowrap">Driver / Mix Note</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#efefe9] text-[13.5px]">
+              <tbody className="divide-y divide-[#eaf0f8] text-[13.5px]">
                 {filteredTrips.map((trip) => {
                   const cachedContact = contactCache[trip.id];
                   const dispatchDate = new Date(trip.dispatchMs);
@@ -796,17 +829,17 @@ export function ControlTowerView({
                       key={trip.id}
                       className={`transition-colors duration-150 ${
                         trip.isOverdue
-                          ? 'bg-red-50/75 hover:bg-red-50'
+                          ? 'bg-rose-50/75 hover:bg-rose-50'
                           : trip.isWarning
                             ? 'bg-amber-50/45 hover:bg-amber-50/80'
-                            : 'hover:bg-[#fafaf8]'
+                            : 'hover:bg-[#f7faff]'
                       }`}
                     >
                       <td className="py-3.5 px-5 whitespace-nowrap">
-                        <div className="font-mono text-[13.5px] font-bold text-[#121315] tracking-tight">
+                        <div className="font-mono text-[13.5px] font-bold text-[#071936] tracking-tight">
                           {trip.tmNumber}
                         </div>
-                        <div className="font-mono text-[11.5px] text-zinc-500 tabular-nums">
+                        <div className="font-mono text-[11.5px] text-slate-500 tabular-nums">
                           {trip.tripCode}
                         </div>
                       </td>
@@ -814,11 +847,11 @@ export function ControlTowerView({
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         {trip.isOverdue ? (
                           <div className="space-y-0.5">
-                            <span className="text-xs font-bold text-red-700 inline-flex items-center gap-1">
+                            <span className="text-xs font-bold text-[#bd3861] inline-flex items-center gap-1">
                               <AlertTriangle className="w-3.5 h-3.5" />
                               OVERDUE
                             </span>
-                            <div className="font-mono text-[11px] text-red-600 tabular-nums">
+                            <div className="font-mono text-[11px] text-[#bd3861] tabular-nums">
                               +{trip.overdueByMin}m past limit
                             </div>
                           </div>
@@ -830,13 +863,13 @@ export function ControlTowerView({
                             <div className="text-[11px] text-amber-700">Approaching SLA</div>
                           </div>
                         ) : trip.status === 'IN_TRANSIT' ? (
-                          <span className="text-xs font-semibold text-blue-700">In Transit</span>
+                          <span className="text-xs font-semibold text-[#0b74b0]">In Transit</span>
                         ) : trip.status === 'ARRIVED' ? (
                           <div className="space-y-0.5">
-                            <span className="text-xs font-semibold text-indigo-700">
+                            <span className="text-xs font-semibold text-[#75479c]">
                               Unloading On Site
                             </span>
-                            <div className="font-mono text-[11px] text-zinc-500 tabular-nums">
+                            <div className="font-mono text-[11px] text-slate-500 tabular-nums">
                               Bay time {formatDuration(trip.unloadingMs)}
                             </div>
                           </div>
@@ -845,7 +878,7 @@ export function ControlTowerView({
                             <span className="text-xs font-semibold text-emerald-700">
                               Completed
                             </span>
-                            <div className="font-mono text-[11px] text-zinc-500 tabular-nums">
+                            <div className="font-mono text-[11px] text-slate-500 tabular-nums">
                               Closed {formatShortTime(completedDate)}
                             </div>
                           </div>
@@ -853,21 +886,21 @@ export function ControlTowerView({
                       </td>
 
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <div className="font-mono text-xs font-bold text-[#121315]">
+                        <div className="font-mono text-xs font-bold text-[#071936]">
                           {trip.plantId}
                         </div>
-                        <div className="text-xs text-zinc-500">{trip.plantName}</div>
+                        <div className="text-xs text-slate-500">{trip.plantName}</div>
                       </td>
 
-                      <td className="py-3.5 px-4 text-right font-mono font-bold text-[#121315] tabular-nums whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-right font-mono font-bold text-[#071936] tabular-nums whitespace-nowrap">
                         {trip.quantityM3.toFixed(1)}
                       </td>
 
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <div className="font-mono text-xs font-medium text-[#121315] tabular-nums">
+                        <div className="font-mono text-xs font-medium text-[#071936] tabular-nums">
                           {formatShortTime(dispatchDate)}
                         </div>
-                        <div className="text-[11.5px] text-zinc-500 truncate max-w-[130px]">
+                        <div className="text-[11.5px] text-slate-500 truncate max-w-[130px]">
                           {trip.dispatcherName}
                         </div>
                       </td>
@@ -877,24 +910,24 @@ export function ControlTowerView({
                           <div
                             className={`font-mono text-[13.5px] font-bold tabular-nums leading-none ${
                               trip.isOverdue
-                                ? 'text-red-700'
+                                ? 'text-[#bd3861]'
                                 : trip.isWarning
                                   ? 'text-amber-700'
-                                  : 'text-[#121315]'
+                                  : 'text-[#071936]'
                             }`}
                           >
                             {formatDuration(trip.transitMs)}
                           </div>
-                          <div className="w-full h-[3px] bg-zinc-200/80 rounded-full overflow-hidden">
+                          <div className="w-full h-[3px] bg-slate-200/80 rounded-full overflow-hidden">
                             <div
                               className={`h-full transition-all duration-300 ${
                                 trip.isOverdue
-                                  ? 'bg-red-600'
+                                  ? 'bg-[#bd3861]'
                                   : trip.isWarning
                                     ? 'bg-amber-500'
                                     : trip.status === 'COMPLETED'
                                       ? 'bg-emerald-600'
-                                      : 'bg-[#121315]'
+                                      : 'bg-[#0b74b0]'
                               }`}
                               style={{ width: `${Math.max(4, trip.slaRatio)}%` }}
                             />
@@ -905,13 +938,13 @@ export function ControlTowerView({
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         {trip.unloadingPointId ? (
                           <div>
-                            <div className="font-mono text-xs font-bold text-[#121315]">
+                            <div className="font-mono text-xs font-bold text-[#071936]">
                               {trip.unloadingPointId}
                             </div>
-                            <div className="text-xs text-zinc-500">{trip.unloadingPointName}</div>
+                            <div className="text-xs text-slate-500">{trip.unloadingPointName}</div>
                           </div>
                         ) : (
-                          <span className="text-xs text-zinc-400">En route</span>
+                          <span className="text-xs text-slate-400">En route</span>
                         )}
                       </td>
 
@@ -920,7 +953,7 @@ export function ControlTowerView({
                           {trip.hasDriverContact && (
                             <div>
                               {cachedContact !== undefined ? (
-                                <span className="font-mono text-xs font-medium text-[#121315] tabular-nums">
+                                <span className="font-mono text-xs font-medium text-[#071936] tabular-nums">
                                   {cachedContact}
                                 </span>
                               ) : (
@@ -928,7 +961,7 @@ export function ControlTowerView({
                                   type="button"
                                   onClick={() => handleRevealContact(trip.id)}
                                   disabled={loadingContactId === trip.id}
-                                  className="text-xs font-semibold text-[#e54d2e] hover:text-[#c93d20] inline-flex items-center gap-1 cursor-pointer"
+                                  className="text-xs font-semibold text-[#0b74b0] hover:text-[#071936] inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <Phone className="w-3 h-3" />
                                   <span>
@@ -939,11 +972,13 @@ export function ControlTowerView({
                             </div>
                           )}
                           {trip.notes ? (
-                            <div className="text-xs text-zinc-500 truncate" title={trip.notes}>
+                            <div className="text-xs text-slate-500 truncate" title={trip.notes}>
                               {trip.notes}
                             </div>
                           ) : (
-                            !trip.hasDriverContact && <span className="text-xs text-zinc-400">—</span>
+                            !trip.hasDriverContact && (
+                              <span className="text-xs text-slate-400">—</span>
+                            )
                           )}
                         </div>
                       </td>
@@ -958,18 +993,18 @@ export function ControlTowerView({
 
       {/* Network Throughput Matrix: 10 RMX Plants & 5 Unloading Points */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        <section className="xl:col-span-7 bg-white border border-[#e4e4df] rounded-lg overflow-hidden">
-          <div className="px-5 py-4 border-b border-[#e4e4df] flex items-center justify-between">
+        <section className="xl:col-span-7 bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
+          <div className="px-5 py-4 border-b border-[#dce4f0] flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-bold text-[#121315]">10 RMX Supply Plants</h2>
-              <p className="text-xs text-zinc-500">Click any plant row to filter the live board</p>
+              <h2 className="text-sm font-bold text-[#071936]">10 RMX Supply Plants</h2>
+              <p className="text-xs text-slate-500">Click any plant row to filter the live board</p>
             </div>
-            <span className="font-mono text-xs text-zinc-500 tabular-nums">RMX-01 – RMX-10</span>
+            <span className="font-mono text-xs text-slate-500 tabular-nums">RMX-01 – RMX-10</span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-[#efefe9] bg-[#fafaf8] text-zinc-500 font-semibold">
+                <tr className="border-b border-[#eaf0f8] bg-[#f7f9fc] text-slate-500 font-semibold">
                   <th className="py-2.5 px-5">Plant</th>
                   <th className="py-2.5 px-3">Output Share</th>
                   <th className="py-2.5 px-3 text-right">In Transit</th>
@@ -977,34 +1012,36 @@ export function ControlTowerView({
                   <th className="py-2.5 px-5 text-right">Volume (m³)</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#efefe9]">
+              <tbody className="divide-y divide-[#eaf0f8]">
                 {plantStats.map((plant) => (
                   <tr
                     key={plant.id}
                     onClick={() => setPlantFilter(plantFilter === plant.id ? 'ALL' : plant.id)}
                     className={`cursor-pointer transition-colors ${
-                      plantFilter === plant.id ? 'bg-[#e54d2e]/[0.07]' : 'hover:bg-[#fafaf8]'
+                      plantFilter === plant.id ? 'bg-[#0b74b0]/10' : 'hover:bg-[#f7faff]'
                     }`}
                   >
                     <td className="py-2.5 px-5 whitespace-nowrap">
-                      <span className="font-mono font-bold text-[#121315]">{plant.id}</span>
-                      <span className="text-zinc-500"> · {plant.name}</span>
+                      <span className="font-mono font-bold text-[#071936]">{plant.id}</span>
+                      <span className="text-slate-500"> · {plant.name}</span>
                     </td>
                     <td className="py-2.5 px-3 w-28">
-                      <div className="w-full h-1.5 bg-[#efefe9] rounded-full overflow-hidden">
+                      <div className="w-full h-1.5 bg-[#eaf0f8] rounded-full overflow-hidden">
                         <div
-                          className="h-full bg-[#121315] rounded-full transition-all duration-300"
-                          style={{ width: `${plant.totalM3 > 0 ? Math.max(8, plant.sharePct) : 0}%` }}
+                          className="h-full bg-adani-spectrum rounded-full transition-all duration-300"
+                          style={{
+                            width: `${plant.totalM3 > 0 ? Math.max(8, plant.sharePct) : 0}%`,
+                          }}
                         />
                       </div>
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#121315]">
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#0b74b0]">
                       {plant.inTransit}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-zinc-600">
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
                       {plant.dispatchedTrips}
                     </td>
-                    <td className="py-2.5 px-5 text-right font-mono tabular-nums font-bold text-[#121315]">
+                    <td className="py-2.5 px-5 text-right font-mono tabular-nums font-bold text-[#071936]">
                       {plant.totalM3.toFixed(1)}
                     </td>
                   </tr>
@@ -1014,15 +1051,15 @@ export function ControlTowerView({
           </div>
         </section>
 
-        <section className="xl:col-span-5 bg-white border border-[#e4e4df] rounded-lg overflow-hidden">
-          <div className="px-5 py-4 border-b border-[#e4e4df] flex items-center justify-between">
+        <section className="xl:col-span-5 bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
+          <div className="px-5 py-4 border-b border-[#dce4f0] flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-bold text-[#121315]">5 Unloading Point Bays</h2>
-              <p className="text-xs text-zinc-500">Live pump bay occupancy and placed concrete</p>
+              <h2 className="text-sm font-bold text-[#071936]">5 Unloading Point Bays</h2>
+              <p className="text-xs text-slate-500">Live pump bay occupancy and placed concrete</p>
             </div>
-            <span className="font-mono text-xs text-zinc-500 tabular-nums">UP-01 – UP-05</span>
+            <span className="font-mono text-xs text-slate-500 tabular-nums">UP-01 – UP-05</span>
           </div>
-          <div className="divide-y divide-[#efefe9]">
+          <div className="divide-y divide-[#eaf0f8]">
             {pointStats.map((point) => {
               const pct = Math.min(100, (point.receivedM3 / point.targetM3) * 100);
               return (
@@ -1030,41 +1067,41 @@ export function ControlTowerView({
                   key={point.id}
                   onClick={() => setPointFilter(pointFilter === point.id ? 'ALL' : point.id)}
                   className={`px-5 py-4 space-y-2.5 cursor-pointer transition-colors ${
-                    pointFilter === point.id ? 'bg-[#e54d2e]/[0.07]' : 'hover:bg-[#fafaf8]'
+                    pointFilter === point.id ? 'bg-[#75479c]/10' : 'hover:bg-[#f7faff]'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <div className="text-[13.5px] font-semibold text-[#121315]">
+                      <div className="text-[13.5px] font-semibold text-[#071936]">
                         <span className="font-mono font-bold">{point.id}</span> · {point.name}
                       </div>
-                      <div className="text-xs text-zinc-500 mt-0.5">{point.pumpRef}</div>
+                      <div className="text-xs text-slate-500 mt-0.5">{point.pumpRef}</div>
                     </div>
                     <div className="text-right shrink-0">
-                      <div className="font-mono text-[13px] font-bold text-[#121315] tabular-nums">
+                      <div className="font-mono text-[13px] font-bold text-[#071936] tabular-nums">
                         {point.receivedM3.toFixed(1)}{' '}
-                        <span className="text-zinc-400 font-normal">
+                        <span className="text-slate-400 font-normal">
                           / {point.targetM3.toLocaleString()} m³
                         </span>
                       </div>
                       <div className="text-xs mt-0.5">
                         {point.unloadingNow > 0 ? (
-                          <span className="font-semibold text-indigo-700">
+                          <span className="font-semibold text-[#75479c]">
                             {point.unloadingNow} unloading
                           </span>
                         ) : (
-                          <span className="text-zinc-500">Bay open</span>
+                          <span className="text-slate-500">Bay open</span>
                         )}
-                        <span className="text-zinc-300"> · </span>
-                        <span className="font-mono text-zinc-500 tabular-nums">
+                        <span className="text-slate-300"> · </span>
+                        <span className="font-mono text-slate-500 tabular-nums">
                           {point.completedTrips} done
                         </span>
                       </div>
                     </div>
                   </div>
-                  <div className="w-full h-1.5 bg-[#efefe9] rounded-full overflow-hidden">
+                  <div className="w-full h-1.5 bg-[#eaf0f8] rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-[#121315] rounded-full transition-all duration-300"
+                      className="h-full bg-[#0b74b0] rounded-full transition-all duration-300"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
@@ -1076,139 +1113,161 @@ export function ControlTowerView({
       </div>
 
       {/* SLA & Optional Shift PIN Modal */}
-      {showSlaModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#e4e4df] rounded-lg max-w-md w-full p-6 space-y-5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#121315]">
-                Pour Campaign, SLA &amp; Shift PIN
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowSlaModal(false)}
-                className="w-8 h-8 rounded-md text-zinc-500 hover:bg-zinc-100 flex items-center justify-center cursor-pointer"
-                aria-label="Close modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveSla} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-700">Campaign Title</label>
-                <input
-                  type="text"
-                  required
-                  maxLength={100}
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                  className="w-full min-h-[42px] px-3 py-2 text-sm border border-[#d1d1ca] rounded-md focus:outline-none focus:border-[#121315]"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-zinc-700">
-                  Target Pour Volume (m³)
-                </label>
-                <input
-                  type="number"
-                  required
-                  min={100}
-                  max={500000}
-                  value={draftTarget}
-                  onChange={(e) => setDraftTarget(e.target.value)}
-                  className="w-full min-h-[42px] px-3 py-2 font-mono text-sm border border-[#d1d1ca] rounded-md focus:outline-none focus:border-[#121315]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-zinc-700">Watch Alert (min)</label>
-                  <input
-                    type="number"
-                    required
-                    min={5}
-                    max={240}
-                    value={draftWarn}
-                    onChange={(e) => setDraftWarn(e.target.value)}
-                    className="w-full min-h-[42px] px-3 py-2 font-mono text-sm border border-[#d1d1ca] rounded-md focus:outline-none focus:border-[#121315]"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-zinc-700">Overdue Alert (min)</label>
-                  <input
-                    type="number"
-                    required
-                    min={10}
-                    max={360}
-                    value={draftOverdue}
-                    onChange={(e) => setDraftOverdue(e.target.value)}
-                    className="w-full min-h-[42px] px-3 py-2 font-mono text-sm border border-[#d1d1ca] rounded-md focus:outline-none focus:border-[#121315]"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-[#efefe9] space-y-2">
+      <AnimatePresence>
+        {showSlaModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-50 bg-[#071936]/65 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="bg-white border border-[#dce4f0] rounded-lg max-w-md w-full overflow-hidden shadow-xl"
+            >
+              <div className="h-[3px] w-full bg-adani-spectrum" aria-hidden="true" />
+              <div className="p-6 space-y-5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-zinc-700 flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5 text-zinc-500" />
-                    <span>Optional 4–6 Digit Shift PIN</span>
-                  </label>
-                  {config.pinProtected && (
-                    <label className="text-xs text-zinc-600 flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={clearPin}
-                        onChange={(e) => setClearPin(e.target.checked)}
-                      />
-                      <span>Disable PIN</span>
+                  <h3 className="text-base font-bold text-[#071936]">
+                    Pour Campaign, SLA &amp; Shift PIN
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowSlaModal(false)}
+                    className="w-8 h-8 rounded-md text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                    aria-label="Close modal"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveSla} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">Campaign Title</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={100}
+                      value={draftName}
+                      onChange={(e) => setDraftName(e.target.value)}
+                      className="w-full min-h-[42px] px-3 py-2 text-sm border border-[#c6d4e8] rounded-md focus:outline-none focus:border-[#0b74b0]"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Target Pour Volume (m³)
                     </label>
+                    <input
+                      type="number"
+                      required
+                      min={100}
+                      max={500000}
+                      value={draftTarget}
+                      onChange={(e) => setDraftTarget(e.target.value)}
+                      className="w-full min-h-[42px] px-3 py-2 font-mono text-sm border border-[#c6d4e8] rounded-md focus:outline-none focus:border-[#0b74b0]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Watch Alert (min)
+                      </label>
+                      <input
+                        type="number"
+                        required
+                        min={5}
+                        max={240}
+                        value={draftWarn}
+                        onChange={(e) => setDraftWarn(e.target.value)}
+                        className="w-full min-h-[42px] px-3 py-2 font-mono text-sm border border-[#c6d4e8] rounded-md focus:outline-none focus:border-[#0b74b0]"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Overdue Alert (min)
+                      </label>
+                      <input
+                        type="number"
+                        required
+                        min={10}
+                        max={360}
+                        value={draftOverdue}
+                        onChange={(e) => setDraftOverdue(e.target.value)}
+                        className="w-full min-h-[42px] px-3 py-2 font-mono text-sm border border-[#c6d4e8] rounded-md focus:outline-none focus:border-[#0b74b0]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-3 border-t border-[#eaf0f8] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-[#0b74b0]" />
+                        <span>Optional 4–6 Digit Shift PIN</span>
+                      </label>
+                      {config.pinProtected && (
+                        <label className="text-xs text-slate-600 flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={clearPin}
+                            onChange={(e) => setClearPin(e.target.checked)}
+                          />
+                          <span>Disable PIN</span>
+                        </label>
+                      )}
+                    </div>
+                    {!clearPin && (
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        maxLength={6}
+                        value={draftPin}
+                        onChange={(e) => setDraftPin(e.target.value.replace(/\D/g, ''))}
+                        placeholder={
+                          config.pinProtected
+                            ? 'Leave blank to keep existing PIN'
+                            : 'Optional — leave blank for open capture'
+                        }
+                        className="w-full min-h-[42px] px-3 py-2 font-mono text-sm border border-[#c6d4e8] rounded-md focus:outline-none focus:border-[#0b74b0]"
+                      />
+                    )}
+                  </div>
+
+                  {slaError && (
+                    <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-md text-xs text-[#bd3861]">
+                      {slaError}
+                    </div>
                   )}
-                </div>
-                {!clearPin && (
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    maxLength={6}
-                    value={draftPin}
-                    onChange={(e) => setDraftPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder={
-                      config.pinProtected
-                        ? 'Leave blank to keep existing PIN'
-                        : 'Optional — leave blank for open capture'
-                    }
-                    className="w-full min-h-[42px] px-3 py-2 font-mono text-sm border border-[#d1d1ca] rounded-md focus:outline-none focus:border-[#121315]"
-                  />
-                )}
-              </div>
 
-              {slaError && (
-                <div className="p-2.5 bg-red-50 border border-red-200 rounded-md text-xs text-red-700">
-                  {slaError}
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowSlaModal(false)}
-                  className="min-h-[40px] px-4 py-2 text-sm font-medium text-zinc-600 hover:text-[#121315] cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingSla}
-                  className="min-h-[40px] px-4 py-2 text-sm font-semibold text-white bg-[#121315] rounded-md hover:bg-zinc-800 disabled:opacity-60 cursor-pointer"
-                >
-                  {savingSla ? 'Saving...' : 'Save Settings'}
-                </button>
+                  <div className="flex items-center justify-end gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowSlaModal(false)}
+                      className="min-h-[40px] px-4 py-2 text-sm font-medium text-slate-600 hover:text-[#071936] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingSla}
+                      className="min-h-[40px] px-4 py-2 text-sm font-semibold text-white bg-[#071936] rounded-md hover:bg-[#0e2750] disabled:opacity-60 cursor-pointer"
+                    >
+                      {savingSla ? 'Saving...' : 'Save Settings'}
+                    </button>
+                  </div>
+                </form>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Full-Screen Control Tower Live Counter Wallboard */}
       <WallboardOverlay
         open={wallboardOpen}

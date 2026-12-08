@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ClipboardCheck, Factory, Lock, Radio, Truck, X } from 'lucide-react';
 import { ControlTowerView } from './components/ControlTowerView';
 import { DispatcherView } from './components/DispatcherView';
@@ -46,24 +47,33 @@ const NAV_ITEMS: Array<{ id: ActiveTab; label: string; shortLabel: string; icon:
   { id: 'fleet', label: 'Fleet & Links', shortLabel: 'Fleet', icon: Truck },
 ];
 
-function MixFlowLogoMark({ className = 'w-6 h-6' }: { className?: string }) {
+function AdaniCementEmblem({ className = 'w-7 h-7' }: { className?: string }) {
   return (
     <svg
-      viewBox="0 0 28 28"
+      viewBox="0 0 32 32"
       fill="none"
       aria-hidden="true"
       className={className}
     >
-      <rect width="28" height="28" rx="6" fill="#E54D2E" />
+      <defs>
+        <linearGradient id="adaniEmblemBg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#0B74B0" />
+          <stop offset="52%" stopColor="#75479C" />
+          <stop offset="100%" stopColor="#BD3861" />
+        </linearGradient>
+      </defs>
+      <rect width="32" height="32" rx="7" fill="url(#adaniEmblemBg)" />
+      {/* Precision geometric concrete flow chevrons */}
       <path
-        d="M6.5 18.5L10.5 9.5H14L10 18.5H6.5Z"
+        d="M7.5 22.5L13.5 9.5H17.2L11.2 22.5H7.5Z"
         fill="#FFFFFF"
       />
       <path
-        d="M13 18.5L17 9.5H21.5L17.5 18.5H13Z"
+        d="M14.8 22.5L20.8 9.5H24.5L18.5 22.5H14.8Z"
         fill="#FFFFFF"
-        fillOpacity="0.65"
+        fillOpacity="0.72"
       />
+      <circle cx="22.8" cy="20.6" r="2" fill="#FFFFFF" />
     </svg>
   );
 }
@@ -207,13 +217,16 @@ function MixFlowWorkspace() {
         : '10 RMX Plants · 5 Unloading Points';
 
   return (
-    <div className="min-h-screen bg-[#f4f4f1] text-[#121315] flex">
-      {/* Deep Basalt Architectural Left Command Rail (256px) */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-[256px] bg-[#121315] text-zinc-100 shrink-0 sticky top-0 h-screen border-r border-zinc-800/80">
-        <div className="h-16 px-5 border-b border-zinc-800/90 flex items-center gap-3">
-          <MixFlowLogoMark className="w-6 h-6 shrink-0" />
+    <div className="min-h-screen bg-[#f3f6fb] text-[#071936] flex">
+      {/* Adani Deep Navy Architectural Command Rail (256px) */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-[256px] bg-[#071936] text-blue-50 shrink-0 sticky top-0 h-screen border-r border-[#14305c]">
+        {/* Signature Adani Tricolor Spectrum Bar */}
+        <div className="h-[3px] w-full bg-adani-spectrum shrink-0" aria-hidden="true" />
+
+        <div className="h-16 px-5 border-b border-white/10 flex items-center gap-3">
+          <AdaniCementEmblem className="w-7 h-7 shrink-0" />
           <span className="font-display text-[17px] font-bold tracking-[-0.02em] text-white whitespace-nowrap">
-            MixFlow
+            Adani Cement
           </span>
         </div>
 
@@ -238,22 +251,30 @@ function MixFlowWorkspace() {
                   setStationLockedByUrl(false);
                   setActiveTab(item.id);
                 }}
-                className={`w-full min-h-[42px] px-3 py-2 rounded-md text-[13.5px] font-medium flex items-center justify-between gap-2 transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                className={`relative w-full min-h-[42px] px-3 py-2 rounded-md text-[13.5px] font-medium flex items-center justify-between gap-2 transition-colors duration-150 whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-white text-[#121315] font-semibold'
-                    : 'text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100'
+                    ? 'text-[#071936] font-semibold'
+                    : 'text-blue-200/75 hover:bg-white/[0.07] hover:text-white'
                 }`}
               >
-                <span className="flex items-center gap-3 min-w-0">
+                {active && (
+                  <motion.span
+                    layoutId="adaniSidebarActive"
+                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    className="absolute inset-0 bg-white rounded-md shadow-xs"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-3 min-w-0">
                   <Icon
-                    className={`w-4 h-4 shrink-0 ${active ? 'text-[#e54d2e]' : 'text-zinc-500'}`}
+                    className={`w-4 h-4 shrink-0 ${active ? 'text-[#0b74b0]' : 'text-blue-300/65'}`}
                   />
                   <span className="truncate">{item.label}</span>
                 </span>
                 {countLabel && (
                   <span
-                    className={`font-mono text-[11px] tabular-nums ${
-                      active ? 'text-[#121315]/70 font-semibold' : 'text-zinc-500'
+                    className={`relative z-10 font-mono text-[11px] tabular-nums ${
+                      active ? 'text-[#0b74b0] font-bold' : 'text-blue-300/70'
                     }`}
                   >
                     {countLabel}
@@ -264,11 +285,11 @@ function MixFlowWorkspace() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-zinc-800/90 space-y-3">
+        <div className="p-4 border-t border-white/10 space-y-3 bg-[#06152e]">
           <div className="space-y-1">
-            <div className="text-[11px] text-zinc-500 font-medium">Active Station Context</div>
-            <div className="text-xs font-semibold text-zinc-200 truncate">{stationContextText}</div>
-            <div className="text-[11px] text-zinc-400 truncate">
+            <div className="text-[11px] text-blue-300/60 font-medium">Active Station Context</div>
+            <div className="text-xs font-semibold text-white truncate">{stationContextText}</div>
+            <div className="text-[11px] text-blue-200/70 truncate">
               {operatorName ? `Operator: ${operatorName}` : 'Open field capture'}
             </div>
           </div>
@@ -277,9 +298,9 @@ function MixFlowWorkspace() {
             <button
               type="button"
               onClick={() => setShowPinModal(true)}
-              className="w-full min-h-[38px] px-3 py-1.5 text-xs font-medium text-zinc-200 bg-zinc-900 border border-zinc-700 rounded-md hover:bg-zinc-800 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full min-h-[38px] px-3 py-1.5 text-xs font-medium text-blue-100 bg-white/[0.06] border border-white/15 rounded-md hover:bg-white/[0.12] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Lock className="w-3.5 h-3.5 text-[#e54d2e]" />
+              <Lock className="w-3.5 h-3.5 text-[#38bdf8]" />
               <span>Unlock Shift PIN</span>
             </button>
           )}
@@ -288,102 +309,115 @@ function MixFlowWorkspace() {
 
       {/* Main Workspace Frame */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Crisp Single-Row Top Bar */}
-        <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white/95 backdrop-blur-sm border-b border-[#e4e4df] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+        {/* Crisp Single-Row Executive Top Bar */}
+        <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white/95 backdrop-blur-sm border-b border-[#dce4f0] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
           <div className="flex items-center gap-2.5 text-sm min-w-0">
             <span className="lg:hidden flex items-center gap-2 shrink-0">
-              <MixFlowLogoMark className="w-5 h-5" />
-              <span className="font-display font-bold tracking-[-0.02em] text-[#121315] whitespace-nowrap">
-                MixFlow
+              <AdaniCementEmblem className="w-6 h-6" />
+              <span className="font-display font-bold tracking-[-0.02em] text-[#071936] whitespace-nowrap">
+                Adani Cement
               </span>
             </span>
-            <span className="text-zinc-300 lg:hidden" aria-hidden="true">
+            <span className="text-slate-300 lg:hidden" aria-hidden="true">
               /
             </span>
-            <span className="text-zinc-500 hidden lg:inline whitespace-nowrap text-[13px]">
-              Concrete Supply Operations
+            <span className="text-slate-500 hidden lg:inline whitespace-nowrap text-[13px]">
+              MixFlow RMX Supply Operations
             </span>
-            <span className="text-zinc-300 hidden lg:inline" aria-hidden="true">
+            <span className="text-slate-300 hidden lg:inline" aria-hidden="true">
               /
             </span>
-            <span className="font-display font-semibold text-[#121315] truncate text-[14px]">
+            <span className="font-display font-semibold text-[#071936] truncate text-[14px]">
               {currentTabTitle}
             </span>
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
             {activeTab !== 'dispatch' ? (
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.97 }}
                 onClick={() => {
                   setStationLockedByUrl(false);
                   setActiveTab('dispatch');
                 }}
-                className="min-h-[38px] px-4 py-1.5 text-xs font-semibold text-white bg-[#e54d2e] hover:bg-[#c93d20] rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[38px] px-4 py-1.5 text-xs font-semibold text-white bg-adani-spectrum hover:brightness-110 rounded-md transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
               >
                 Dispatch TM
-              </button>
+              </motion.button>
             ) : (
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.97 }}
                 onClick={() => {
                   setStationLockedByUrl(false);
                   setActiveTab('receive');
                 }}
-                className="min-h-[38px] px-4 py-1.5 text-xs font-semibold text-[#121315] bg-[#f4f4f1] border border-[#d1d1ca] hover:bg-zinc-200/70 rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[38px] px-4 py-1.5 text-xs font-semibold text-[#071936] bg-[#f3f6fb] border border-[#c6d4e8] hover:bg-[#e7effa] rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Open Site Receipt
-              </button>
+              </motion.button>
             )}
           </div>
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-10 max-w-[1440px] w-full mx-auto">
-          {activeTab === 'control-tower' && (
-            <ControlTowerView
-              trips={trips}
-              config={config}
-              loading={loading}
-              streamConnected={streamConnected}
-              onNavigateTab={(tab) => setActiveTab(tab)}
-              onRequirePin={() => setShowPinModal(true)}
-            />
-          )}
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            >
+              {activeTab === 'control-tower' && (
+                <ControlTowerView
+                  trips={trips}
+                  config={config}
+                  loading={loading}
+                  streamConnected={streamConnected}
+                  onNavigateTab={(tab) => setActiveTab(tab)}
+                  onRequirePin={() => setShowPinModal(true)}
+                />
+              )}
 
-          {activeTab === 'dispatch' && (
-            <DispatcherView
-              selectedPlantId={selectedPlantId}
-              stationLockedByUrl={stationLockedByUrl}
-              onSelectPlant={setSelectedPlantId}
-              operatorName={operatorName}
-              onChangeOperatorName={setOperatorName}
-              trips={trips}
-              mixers={mixers}
-              onRequirePin={() => setShowPinModal(true)}
-            />
-          )}
+              {activeTab === 'dispatch' && (
+                <DispatcherView
+                  selectedPlantId={selectedPlantId}
+                  stationLockedByUrl={stationLockedByUrl}
+                  onSelectPlant={setSelectedPlantId}
+                  operatorName={operatorName}
+                  onChangeOperatorName={setOperatorName}
+                  trips={trips}
+                  mixers={mixers}
+                  onRequirePin={() => setShowPinModal(true)}
+                />
+              )}
 
-          {activeTab === 'receive' && (
-            <ReceiverView
-              selectedPointId={selectedPointId}
-              stationLockedByUrl={stationLockedByUrl}
-              onSelectPoint={setSelectedPointId}
-              operatorName={operatorName}
-              onChangeOperatorName={setOperatorName}
-              trips={trips}
-              config={config}
-              onRequirePin={() => setShowPinModal(true)}
-            />
-          )}
+              {activeTab === 'receive' && (
+                <ReceiverView
+                  selectedPointId={selectedPointId}
+                  stationLockedByUrl={stationLockedByUrl}
+                  onSelectPoint={setSelectedPointId}
+                  operatorName={operatorName}
+                  onChangeOperatorName={setOperatorName}
+                  trips={trips}
+                  config={config}
+                  onRequirePin={() => setShowPinModal(true)}
+                />
+              )}
 
-          {activeTab === 'fleet' && (
-            <FleetAndTeamView mixers={mixers} onOpenStation={handleOpenStation} />
-          )}
+              {activeTab === 'fleet' && (
+                <FleetAndTeamView mixers={mixers} onOpenStation={handleOpenStation} />
+              )}
+            </motion.div>
+          </AnimatePresence>
         </main>
       </div>
 
       {/* Mobile Fixed Thumb-Zone Bottom Bar (<= 15% viewport height) */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#121315]/95 backdrop-blur-md border-t border-zinc-800 pb-safe">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#071936]/96 backdrop-blur-md border-t border-[#14305c] pb-safe">
+        <div className="h-[2px] w-full bg-adani-spectrum" aria-hidden="true" />
         <div className="grid grid-cols-4 items-center h-16">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -397,7 +431,7 @@ function MixFlowWorkspace() {
                   setActiveTab(item.id);
                 }}
                 className={`min-h-[48px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
-                  active ? 'text-[#e54d2e]' : 'text-zinc-400'
+                  active ? 'text-[#38bdf8]' : 'text-blue-200/60'
                 }`}
               >
                 <Icon className="w-[20px] h-[20px]" />
@@ -411,49 +445,66 @@ function MixFlowWorkspace() {
       </nav>
 
       {/* Optional Shift PIN Modal */}
-      {showPinModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white border border-[#e4e4df] rounded-lg max-w-sm w-full p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#121315]">Enter Shift PIN</h3>
-              <button
-                type="button"
-                onClick={() => setShowPinModal(false)}
-                className="w-8 h-8 rounded-md text-zinc-500 hover:bg-zinc-100 flex items-center justify-center cursor-pointer"
-                aria-label="Close PIN dialog"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-zinc-600 leading-relaxed">
-              This pour shift requires a numeric PIN. Enter it once to unlock dispatch and receipt
-              actions on this device.
-            </p>
-            <form onSubmit={handleSubmitPin} className="space-y-3">
-              <input
-                type="password"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={6}
-                required
-                autoFocus
-                value={pinInput}
-                onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
-                placeholder="4–6 digit PIN"
-                className="w-full min-h-[48px] px-4 py-2.5 font-mono text-center text-lg tracking-[0.25em] border border-[#d1d1ca] rounded-md focus:outline-none focus:border-[#121315]"
-              />
-              {pinError && <div className="text-xs text-red-600 font-medium">{pinError}</div>}
-              <button
-                type="submit"
-                disabled={checkingPin || pinInput.length < 4}
-                className="w-full min-h-[46px] px-4 py-2.5 bg-[#121315] text-white text-sm font-semibold rounded-md hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
-              >
-                {checkingPin ? 'Verifying...' : 'Unlock Device'}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {showPinModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-50 bg-[#071936]/65 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="bg-white border border-[#dce4f0] rounded-lg max-w-sm w-full overflow-hidden shadow-xl"
+            >
+              <div className="h-[3px] w-full bg-adani-spectrum" aria-hidden="true" />
+              <div className="p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-bold text-[#071936]">Enter Shift PIN</h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowPinModal(false)}
+                    className="w-8 h-8 rounded-md text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                    aria-label="Close PIN dialog"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  This pour shift requires a numeric PIN. Enter it once to unlock dispatch and
+                  receipt actions on this device.
+                </p>
+                <form onSubmit={handleSubmitPin} className="space-y-3">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    maxLength={6}
+                    required
+                    autoFocus
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
+                    placeholder="4–6 digit PIN"
+                    className="w-full min-h-[48px] px-4 py-2.5 font-mono text-center text-lg tracking-[0.25em] border border-[#c6d4e8] rounded-md focus:outline-none focus:border-[#0b74b0]"
+                  />
+                  {pinError && <div className="text-xs text-[#bd3861] font-medium">{pinError}</div>}
+                  <button
+                    type="submit"
+                    disabled={checkingPin || pinInput.length < 4}
+                    className="w-full min-h-[46px] px-4 py-2.5 bg-[#071936] text-white text-sm font-semibold rounded-md hover:bg-[#0e2750] disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    {checkingPin ? 'Verifying...' : 'Unlock Device'}
+                  </button>
+                </form>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

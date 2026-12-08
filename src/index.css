@@ -5,21 +5,23 @@
   --font-sans: "DM Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-canvas: #f4f4f1;
+  /* Adani Cement Corporate Industrial Palette */
+  --color-adani-navy: #071936;
+  --color-adani-navy-soft: #0e2750;
+  --color-adani-blue: #0b74b0;
+  --color-adani-purple: #75479c;
+  --color-adani-crimson: #bd3861;
+  --color-canvas: #f3f6fb;
   --color-surface: #ffffff;
-  --color-basalt: #121315;
-  --color-basalt-soft: #1b1d21;
-  --color-hairline: #e4e4df;
-  --color-hairline-strong: #d1d1ca;
-  --color-vermilion: #e54d2e;
-  --color-vermilion-dark: #c93d20;
+  --color-hairline: #dce4f0;
+  --color-hairline-strong: #c5d2e4;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
     background-color: var(--color-canvas);
-    color: #121315;
+    color: #0b1c36;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -30,7 +32,7 @@
   }
 
   *:focus-visible {
-    outline: 2px solid #e54d2e;
+    outline: 2px solid #0b74b0;
     outline-offset: 2px;
   }
 }
@@ -43,21 +45,48 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Subtle diagonal industrial hatch for active/in-transit concrete pipeline progress */
+/* Signature Adani tricolor corporate gradient ribbon */
+.bg-adani-spectrum {
+  background: linear-gradient(90deg, #0b74b0 0%, #75479c 52%, #bd3861 100%);
+}
+
+/* Animated pipeline hatch for active in-transit concrete volume */
+@keyframes pipeline-slide {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 28px 0;
+  }
+}
+
 .bg-pipeline-hatch {
-  background-color: #f59e0b;
+  background-color: #38bdf8;
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(255, 255, 255, 0.22),
-    rgba(255, 255, 255, 0.22) 6px,
-    transparent 6px,
-    transparent 12px
+    rgba(255, 255, 255, 0.28),
+    rgba(255, 255, 255, 0.28) 7px,
+    transparent 7px,
+    transparent 14px
   );
+  background-size: 28px 28px;
+  animation: pipeline-slide 1.8s linear infinite;
+}
+
+@keyframes flow-dash {
+  to {
+    stroke-dashoffset: -36;
+  }
+}
+
+.animate-flow-dash {
+  animation: flow-dash 2.2s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }
