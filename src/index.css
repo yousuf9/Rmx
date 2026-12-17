@@ -83,6 +83,35 @@
   animation: flow-dash 2.2s linear infinite;
 }
 
+@keyframes concrete-stream {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -24;
+  }
+}
+
+.animate-concrete-stream {
+  animation: concrete-stream 0.9s linear infinite;
+}
+
+@keyframes drum-spin {
+  0% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-1.5px);
+  }
+  100% {
+    transform: translateY(0px);
+  }
+}
+
+.animate-drum-spin {
+  animation: drum-spin 1.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

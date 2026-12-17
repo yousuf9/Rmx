@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  CheckCircle2,
   Database,
   Download,
-  Lock,
+  MapPin,
   Phone,
   RotateCcw,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
+  Truck,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -19,12 +23,12 @@ import {
   UNLOADING_POINTS,
 } from '../constants/stations';
 import {
+  acknowledgeArrival,
+  completeUnloading,
   deleteTrip,
   fetchDriverContact,
-  fetchInitialState,
   resetShiftData,
   seedDemoShift,
-  setClientShiftPin,
   updateProjectConfig,
 } from '../lib/api';
 import type { LiveAppState, ProjectConfig, TripRecord } from '../types/domain';
@@ -37,7 +41,6 @@ interface ControlTowerViewProps {
   loading: boolean;
   streamConnected: boolean;
   onNavigateTab: (tab: 'dispatch' | 'receive') => void;
-  onRequirePin: () => void;
   onSyncState: (state: LiveAppState) => void;
 }
 
@@ -55,7 +58,6 @@ export function ControlTowerView({
   loading,
   streamConnected,
   onNavigateTab,
-  onRequirePin,
   onSyncState,
 }: ControlTowerViewProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -69,6 +71,8 @@ export function ControlTowerView({
   const [resetting, setResetting] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [deletingTripId, setDeletingTripId] = useState<string | null>(null);
+  const [busyTripId, setBusyTripId] = useState<string | null>(null);
+  const [issueBayChoice, setIssueBayChoice] = useState<Record<string, string>>({});
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const [contactCache, setContactCache] = useState<Record<string, string | null>>({});
@@ -79,8 +83,6 @@ export function ControlTowerView({
   const [draftTarget, setDraftTarget] = useState(String(config.targetVolumeM3));
   const [draftWarn, setDraftWarn] = useState(String(config.warningMinutes));
   const [draftOverdue, setDraftOverdue] = useState(String(config.overdueMinutes));
-  const [draftPin, setDraftPin] = useState('');
-  const [clearPin, setClearPin] = useState(false);
   const [savingSla, setSavingSla] = useState(false);
   const [slaError, setSlaError] = useState<string | null>(null);
 
@@ -243,6 +245,70 @@ export function ControlTowerView({
     });
   }, [enrichedTrips]);
 
+  const issueLists = useMemo(() => {
+    const overdue = enrichedTrips
+      .filter((t) => t.isOverdue)
+      .sort((a, b) => b.transitMs - a.transitMs);
+    const watch = enrichedTrips
+      .filter((t) => t.isWarning)
+      .sort((a, b) => b.transitMs - a.transitMs);
+    const congestedBays = pointStats.filter((p) => p.unloadingNow >= 2);
+    return {
+      overdue,
+      watch,
+      congestedBays,
+      totalCount: overdue.length + watch.length + congestedBays.length,
+    };
+  }, [enrichedTrips, pointStats]);
+
+  const liveActivityFeed = useMemo(() => {
+    type ActivityEvent = {
+      key: string;
+      trip: (typeof enrichedTrips)[number];
+      kind: 'DISPATCHED' | 'ARRIVED' | 'COMPLETED';
+      atMs: number;
+      headline: string;
+      detail: string;
+    };
+    const events: ActivityEvent[] = [];
+    for (const trip of enrichedTrips) {
+      const dispMs = parseIsoMs(trip.dispatchedAt);
+      if (dispMs !== null) {
+        events.push({
+          key: `${trip.id}-disp`,
+          trip,
+          kind: 'DISPATCHED',
+          atMs: dispMs,
+          headline: `${trip.tmNumber} dispatched from ${trip.plantId}`,
+          detail: `${trip.quantityM3.toFixed(1)} m³ · ${trip.plantName}${trip.notes ? ` · ${trip.notes}` : ''}`,
+        });
+      }
+      const arrMs = parseIsoMs(trip.arrivedAt);
+      if (arrMs !== null) {
+        events.push({
+          key: `${trip.id}-arr`,
+          trip,
+          kind: 'ARRIVED',
+          atMs: arrMs,
+          headline: `${trip.tmNumber} arrived at ${trip.unloadingPointId}`,
+          detail: `${trip.quantityM3.toFixed(1)} m³ unloading · ${trip.unloadingPointName}`,
+        });
+      }
+      const compMs = parseIsoMs(trip.completedAt);
+      if (compMs !== null) {
+        events.push({
+          key: `${trip.id}-comp`,
+          trip,
+          kind: 'COMPLETED',
+          atMs: compMs,
+          headline: `${trip.tmNumber} placed ${trip.quantityM3.toFixed(1)} m³`,
+          detail: `Closed at ${trip.unloadingPointId} ${trip.unloadingPointName} · Mixer released`,
+        });
+      }
+    }
+    return events.sort((a, b) => b.atMs - a.atMs).slice(0, 14);
+  }, [enrichedTrips]);
+
   const handleRevealContact = async (tripId: string) => {
     if (contactCache[tripId] !== undefined) return;
     setLoadingContactId(tripId);
@@ -263,12 +329,8 @@ export function ControlTowerView({
       const nextState = await seedDemoShift();
       onSyncState(nextState);
     } catch (err) {
-      const e = err as Error & { code?: string };
-      if (e.code === 'PIN_REQUIRED') {
-        onRequirePin();
-      } else {
-        setBannerError(e.message || 'Unable to load demo shift.');
-      }
+      const e = err as Error;
+      setBannerError(e.message || 'Unable to load demo shift.');
     } finally {
       setSeeding(false);
     }
@@ -282,12 +344,8 @@ export function ControlTowerView({
       onSyncState(nextState);
       setConfirmReset(false);
     } catch (err) {
-      const e = err as Error & { code?: string };
-      if (e.code === 'PIN_REQUIRED') {
-        onRequirePin();
-      } else {
-        setBannerError(e.message || 'Unable to clear shift.');
-      }
+      const e = err as Error;
+      setBannerError(e.message || 'Unable to clear shift.');
     } finally {
       setResetting(false);
     }
@@ -295,24 +353,55 @@ export function ControlTowerView({
 
   const handleDeleteTrip = async (trip: TripRecord) => {
     setDeletingTripId(trip.id);
+    setBusyTripId(trip.id);
     setBannerError(null);
     try {
       const result = await deleteTrip(trip.id);
       if (result.state) {
         onSyncState(result.state);
-      } else {
-        const fresh = await fetchInitialState().catch(() => null);
-        if (fresh) onSyncState(fresh);
       }
     } catch (err) {
-      const e = err as Error & { code?: string };
-      if (e.code === 'PIN_REQUIRED') {
-        onRequirePin();
-      } else {
-        setBannerError(e.message || 'Unable to delete trip entry.');
-      }
+      const e = err as Error;
+      setBannerError(e.message || 'Unable to delete trip entry.');
     } finally {
       setDeletingTripId(null);
+      setBusyTripId(null);
+    }
+  };
+
+  const handleQuickArrive = async (trip: TripRecord, pointId: string) => {
+    setBusyTripId(trip.id);
+    setBannerError(null);
+    try {
+      const result = await acknowledgeArrival({
+        tripId: trip.id,
+        pointId,
+        receiverName: 'Control Tower',
+      });
+      if (result.state) {
+        onSyncState(result.state);
+      }
+    } catch (err) {
+      const e = err as Error;
+      setBannerError(e.message || 'Unable to acknowledge arrival.');
+    } finally {
+      setBusyTripId(null);
+    }
+  };
+
+  const handleQuickComplete = async (trip: TripRecord) => {
+    setBusyTripId(trip.id);
+    setBannerError(null);
+    try {
+      const result = await completeUnloading(trip.id);
+      if (result.state) {
+        onSyncState(result.state);
+      }
+    } catch (err) {
+      const e = err as Error;
+      setBannerError(e.message || 'Unable to complete unloading.');
+    } finally {
+      setBusyTripId(null);
     }
   };
 
@@ -321,46 +410,19 @@ export function ControlTowerView({
     setSavingSla(true);
     setSlaError(null);
     try {
-      const payload: {
-        projectName: string;
-        targetVolumeM3: number;
-        warningMinutes: number;
-        overdueMinutes: number;
-        shiftPin?: string;
-      } = {
+      const result = await updateProjectConfig({
         projectName: draftName,
         targetVolumeM3: Number(draftTarget),
         warningMinutes: Number(draftWarn),
         overdueMinutes: Number(draftOverdue),
-      };
-      if (clearPin) {
-        payload.shiftPin = '';
-      } else if (draftPin.trim().length > 0) {
-        payload.shiftPin = draftPin.trim();
-      }
-
-      const result = await updateProjectConfig(payload);
+      });
       if (result.state) {
         onSyncState(result.state);
       }
-      if (clearPin) {
-        setClientShiftPin('');
-        window.localStorage.removeItem('mixflow_shift_pin');
-      } else if (draftPin.trim().length > 0) {
-        setClientShiftPin(draftPin.trim());
-        window.localStorage.setItem('mixflow_shift_pin', draftPin.trim());
-      }
-      setDraftPin('');
-      setClearPin(false);
       setShowSlaModal(false);
     } catch (err) {
-      const e2 = err as Error & { code?: string };
-      if (e2.code === 'PIN_REQUIRED') {
-        setShowSlaModal(false);
-        onRequirePin();
-      } else {
-        setSlaError(e2.message || 'Failed to update settings.');
-      }
+      const e2 = err as Error;
+      setSlaError(e2.message || 'Failed to update settings.');
     } finally {
       setSavingSla(false);
     }
@@ -434,7 +496,7 @@ export function ControlTowerView({
                     }`}
                     aria-hidden="true"
                   />
-                  <span>{streamConnected ? 'Live Stream' : 'Reconnecting'}</span>
+                  <span>{streamConnected ? 'Shared Live Sync' : 'Reconnecting'}</span>
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono text-sky-300 tabular-nums font-medium">
@@ -443,7 +505,7 @@ export function ControlTowerView({
                 <span aria-hidden="true">·</span>
                 <span>Transit SLA {config.overdueMinutes} min</span>
                 <span aria-hidden="true">·</span>
-                <span>{config.pinProtected ? 'Shift PIN Protected' : 'Open Field Capture'}</span>
+                <span>Everyone Sees Live Updates</span>
               </div>
               <h1 className="text-xl sm:text-2xl lg:text-[26px] font-bold text-white tracking-[-0.025em] leading-tight">
                 {config.projectName}
@@ -478,7 +540,7 @@ export function ControlTowerView({
                 className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-blue-100 bg-[#0b2349]/80 border border-white/15 hover:bg-[#103063] rounded-md transition-colors duration-150 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>SLA &amp; PIN</span>
+                <span>SLA &amp; Target</span>
               </button>
               {trips.length > 0 && !confirmReset && (
                 <button
@@ -719,12 +781,329 @@ export function ControlTowerView({
         )}
       </AnimatePresence>
 
-      {/* Interactive Live Concrete Supply Corridor SVG Graphic (10 RMX Plants -> 5 Unloading Bays) */}
+      {/* Interactive Live Concrete Supply Corridor + Continuous Pour Monolith Digital Twin */}
       <LiveTransitFlowGraphic
         trips={enrichedTrips}
+        targetVolumeM3={config.targetVolumeM3}
+        completedM3={metrics.completedM3}
+        activeM3={metrics.activeM3}
+        selectedPlantFilter={plantFilter}
+        selectedPointFilter={pointFilter}
         onSelectPlant={(id) => setPlantFilter(plantFilter === id ? 'ALL' : id)}
         onSelectPoint={(id) => setPointFilter(pointFilter === id ? 'ALL' : id)}
+        onAcknowledgeArrival={handleQuickArrive}
+        onCompleteUnloading={handleQuickComplete}
+        onDeleteTrip={handleDeleteTrip}
+        onRevealContact={handleRevealContact}
+        contactCache={contactCache}
+        busyTripId={busyTripId}
       />
+
+      {/* Interactive Issue & SLA Radar + Live Continuous Concrete Activity Feed */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* Live Issue & Bottleneck Radar */}
+        <section className="xl:col-span-5 bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
+          <div className="px-5 py-4 border-b border-[#dce4f0] flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-[#071936]">Live Issue &amp; SLA Radar</h2>
+              <p className="text-xs text-slate-500">
+                Real-time workability SLA alerts and bay queue congestion
+              </p>
+            </div>
+            <span
+              className={`font-mono text-xs font-bold tabular-nums ${
+                issueLists.overdue.length > 0
+                  ? 'text-[#bd3861]'
+                  : issueLists.watch.length > 0
+                    ? 'text-amber-700'
+                    : 'text-emerald-700'
+              }`}
+            >
+              {issueLists.totalCount > 0 ? `${issueLists.totalCount} active` : 'All nominal'}
+            </span>
+          </div>
+
+          {issueLists.totalCount === 0 ? (
+            <div className="p-6 text-center space-y-3">
+              <div className="w-12 h-12 mx-auto rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center">
+                <ShieldCheck className="w-5 h-5 text-emerald-700" />
+              </div>
+              <div className="space-y-1">
+                <div className="text-sm font-bold text-[#071936]">
+                  Continuous Pour Operating Within SLA
+                </div>
+                <p className="text-xs text-slate-500 max-w-xs mx-auto">
+                  {metrics.inTransitCount > 0 || metrics.arrivedCount > 0
+                    ? `All ${metrics.inTransitCount} in-transit mixers and ${metrics.arrivedCount} unloading bays are inside the ${config.overdueMinutes}-minute workability window.`
+                    : 'No delayed loads or bay bottlenecks detected. Live SLA watch activates automatically on dispatch.'}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#eaf0f8] max-h-[380px] overflow-y-auto">
+              {issueLists.overdue.map((trip) => {
+                const defaultBay =
+                  issueBayChoice[trip.id] ||
+                  UNLOADING_POINTS[
+                    Math.floor(
+                      Math.max(0, RMX_PLANTS.findIndex((p) => p.id === trip.plantId)) / 2,
+                    )
+                  ]?.id ||
+                  'UP-01';
+                const cachedContact = contactCache[trip.id];
+                return (
+                  <div key={`iss-ov-${trip.id}`} className="p-4 bg-rose-50/60 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <AlertTriangle className="w-3.5 h-3.5 text-[#bd3861] shrink-0" />
+                          <span className="font-mono text-xs font-bold text-[#071936]">
+                            {trip.tmNumber}
+                          </span>
+                          <span className="text-xs font-bold text-[#bd3861] font-mono tabular-nums">
+                            +{trip.overdueByMin}m OVERDUE
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-600 mt-0.5">
+                          <span className="font-mono font-semibold text-[#071936]">
+                            {trip.plantId}
+                          </span>{' '}
+                          · {trip.quantityM3.toFixed(1)} m³ · Elapsed{' '}
+                          <span className="font-mono font-bold text-[#bd3861] tabular-nums">
+                            {formatDuration(trip.transitMs)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteTrip(trip)}
+                        disabled={busyTripId === trip.id}
+                        aria-label={`Delete overdue trip ${trip.tmNumber}`}
+                        className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md text-slate-400 hover:text-[#bd3861] hover:bg-rose-100 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={defaultBay}
+                        onChange={(e) =>
+                          setIssueBayChoice((prev) => ({ ...prev, [trip.id]: e.target.value }))
+                        }
+                        aria-label={`Select bay for ${trip.tmNumber}`}
+                        className="min-h-[32px] px-2 py-1 text-xs font-medium bg-white border border-rose-200 rounded-md text-[#071936]"
+                      >
+                        {UNLOADING_POINTS.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.id} · {u.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={busyTripId === trip.id}
+                        onClick={() => void handleQuickArrive(trip, defaultBay)}
+                        className="min-h-[32px] px-2.5 py-1 text-xs font-semibold text-white bg-[#071936] hover:bg-[#0e2750] rounded-md inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                      >
+                        <MapPin className="w-3 h-3" />
+                        <span>Ack Arrival</span>
+                      </button>
+                      {trip.hasDriverContact && (
+                        <>
+                          {cachedContact !== undefined ? (
+                            <span className="font-mono text-xs font-semibold text-[#071936]">
+                              {cachedContact}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleRevealContact(trip.id)}
+                              className="min-h-[32px] px-2 py-1 text-xs font-semibold text-[#0b74b0] hover:text-[#071936] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Phone className="w-3 h-3" />
+                              <span>Call driver</span>
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {issueLists.watch.map((trip) => {
+                const remainMin = Math.max(
+                  0,
+                  Math.ceil((overdueMs - trip.transitMs) / 60_000),
+                );
+                return (
+                  <div
+                    key={`iss-w-${trip.id}`}
+                    className="p-4 bg-amber-50/45 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-[#071936]">
+                          {trip.tmNumber}
+                        </span>
+                        <span className="text-xs font-semibold text-amber-800">
+                          SLA Watch · {remainMin}m remaining
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-600 mt-0.5">
+                        <span className="font-mono">{trip.plantId}</span> ·{' '}
+                        {trip.quantityM3.toFixed(1)} m³ · Elapsed{' '}
+                        <span className="font-mono tabular-nums">
+                          {formatDuration(trip.transitMs)}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery(trip.tmNumber);
+                        setStatusFilter('IN_TRANSIT');
+                      }}
+                      className="min-h-[32px] px-2.5 py-1 text-xs font-semibold text-amber-900 bg-white border border-amber-300 rounded-md hover:bg-amber-100/70 shrink-0 cursor-pointer"
+                    >
+                      Focus
+                    </button>
+                  </div>
+                );
+              })}
+
+              {issueLists.congestedBays.map((bay) => (
+                <div
+                  key={`iss-bay-${bay.id}`}
+                  className="p-4 bg-purple-50/50 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#75479c]">
+                      Bay Queue · {bay.id} ({bay.unloadingNow} mixers on site)
+                    </div>
+                    <div className="text-xs text-slate-600 mt-0.5">
+                      {bay.name} · Consider routing next inbound loads to open bays
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPointFilter(pointFilter === bay.id ? 'ALL' : bay.id)}
+                    className="min-h-[32px] px-2.5 py-1 text-xs font-semibold text-[#75479c] bg-white border border-purple-200 rounded-md hover:bg-purple-100/60 shrink-0 cursor-pointer"
+                  >
+                    Filter Bay
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Live Continuous Concrete Activity Feed */}
+        <section className="xl:col-span-7 bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
+          <div className="px-5 py-4 border-b border-[#dce4f0] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Activity className="w-4 h-4 text-[#0b74b0] shrink-0" />
+              <div>
+                <h2 className="text-sm font-bold text-[#071936]">
+                  Live Continuous Concrete Activity Stream
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Real-time chronological feed of plant dispatches, arrivals, and placed pours
+                </p>
+              </div>
+            </div>
+            <span className="font-mono text-xs text-slate-500 tabular-nums shrink-0">
+              {liveActivityFeed.length} events
+            </span>
+          </div>
+
+          {liveActivityFeed.length === 0 ? (
+            <div className="p-10 text-center space-y-1.5">
+              <div className="text-sm font-semibold text-[#071936]">
+                Waiting for first pour activity
+              </div>
+              <p className="text-xs text-slate-500">
+                Every plant dispatch, bay arrival, and completed concrete pour appears here live.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#eaf0f8] max-h-[380px] overflow-y-auto">
+              <AnimatePresence initial={false}>
+                {liveActivityFeed.map((ev) => {
+                  const ageMin = Math.max(0, Math.floor((nowMs - ev.atMs) / 60_000));
+                  const ageLabel =
+                    ageMin === 0 ? 'Just now' : ageMin < 60 ? `${ageMin}m ago` : `${Math.floor(ageMin / 60)}h ago`;
+
+                  return (
+                    <motion.div
+                      key={ev.key}
+                      initial={{ opacity: 0, y: -6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.18 }}
+                      className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-[#f7faff] transition-colors"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <span
+                          className={`mt-0.5 w-7 h-7 rounded-md flex items-center justify-center shrink-0 ${
+                            ev.kind === 'COMPLETED'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : ev.kind === 'ARRIVED'
+                                ? 'bg-purple-50 text-[#75479c]'
+                                : ev.trip.isOverdue
+                                  ? 'bg-rose-50 text-[#bd3861]'
+                                  : 'bg-sky-50 text-[#0b74b0]'
+                          }`}
+                        >
+                          {ev.kind === 'COMPLETED' ? (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          ) : ev.kind === 'ARRIVED' ? (
+                            <MapPin className="w-3.5 h-3.5" />
+                          ) : (
+                            <Truck className="w-3.5 h-3.5" />
+                          )}
+                        </span>
+
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-semibold text-[#071936] truncate">
+                            {ev.headline}
+                          </div>
+                          <div className="text-xs text-slate-500 truncate mt-0.5">
+                            {ev.detail}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="text-right">
+                          <div className="font-mono text-[11px] font-semibold text-[#071936] tabular-nums">
+                            {formatShortTime(new Date(ev.atMs))}
+                          </div>
+                          <div className="font-mono text-[10.5px] text-slate-400 tabular-nums">
+                            {ageLabel}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteTrip(ev.trip)}
+                          disabled={deletingTripId === ev.trip.id}
+                          title={`Delete ${ev.trip.tmNumber} (${ev.trip.tripCode})`}
+                          aria-label={`Delete entry ${ev.trip.tmNumber} (${ev.trip.tripCode})`}
+                          className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md text-slate-400 hover:text-[#bd3861] hover:bg-rose-50 transition-colors disabled:opacity-45 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+            </div>
+          )}
+        </section>
+      </div>
 
       {/* Live Transit & Receipt Ledger */}
       <section className="bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
@@ -850,7 +1229,7 @@ export function ControlTowerView({
                   <th className="py-3 px-4 whitespace-nowrap">Elapsed / SLA Runway</th>
                   <th className="py-3 px-4 whitespace-nowrap">Unloading Point</th>
                   <th className="py-3 px-4 whitespace-nowrap">Driver / Mix Note</th>
-                  <th className="py-3 px-5 text-right whitespace-nowrap">Delete</th>
+                  <th className="py-3 px-5 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#eaf0f8] text-[13.5px]">
@@ -1019,19 +1398,54 @@ export function ControlTowerView({
                       </td>
 
                       <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteTrip(trip)}
-                          disabled={deletingTripId === trip.id}
-                          title={`Delete ${trip.tmNumber} (${trip.tripCode})`}
-                          aria-label={`Delete entry ${trip.tmNumber} (${trip.tripCode})`}
-                          className="min-h-[34px] min-w-[34px] px-2.5 py-1 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-500 hover:text-[#bd3861] hover:bg-rose-50 rounded-md transition-colors disabled:opacity-45 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span className="hidden sm:inline">
-                            {deletingTripId === trip.id ? 'Deleting...' : 'Delete'}
-                          </span>
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {trip.status === 'IN_TRANSIT' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const mappedIdx = Math.floor(
+                                  Math.max(
+                                    0,
+                                    RMX_PLANTS.findIndex((p) => p.id === trip.plantId),
+                                  ) / 2,
+                                );
+                                const bayId = UNLOADING_POINTS[mappedIdx]?.id || 'UP-01';
+                                void handleQuickArrive(trip, bayId);
+                              }}
+                              disabled={busyTripId === trip.id}
+                              title={`Acknowledge arrival at unloading bay`}
+                              className="min-h-[32px] px-2.5 py-1 inline-flex items-center gap-1 text-xs font-semibold text-[#0b74b0] bg-[#0b74b0]/10 hover:bg-[#0b74b0]/18 rounded-md transition-colors disabled:opacity-45 cursor-pointer"
+                            >
+                              <MapPin className="w-3 h-3" />
+                              <span>Ack Arrival</span>
+                            </button>
+                          )}
+                          {trip.status === 'ARRIVED' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleQuickComplete(trip)}
+                              disabled={busyTripId === trip.id}
+                              title="Mark unloading completed and release mixer"
+                              className="min-h-[32px] px-2.5 py-1 inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 rounded-md transition-colors disabled:opacity-45 cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>Complete</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteTrip(trip)}
+                            disabled={deletingTripId === trip.id || busyTripId === trip.id}
+                            title={`Delete ${trip.tmNumber} (${trip.tripCode})`}
+                            aria-label={`Delete entry ${trip.tmNumber} (${trip.tripCode})`}
+                            className="min-h-[32px] min-w-[32px] px-2 py-1 inline-flex items-center justify-center gap-1 text-xs font-medium text-slate-500 hover:text-[#bd3861] hover:bg-rose-50 rounded-md transition-colors disabled:opacity-45 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">
+                              {deletingTripId === trip.id ? 'Deleting...' : 'Delete'}
+                            </span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1184,7 +1598,7 @@ export function ControlTowerView({
               <div className="p-6 space-y-5">
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-bold text-[#071936]">
-                    Pour Campaign, SLA &amp; Shift PIN
+                    Pour Campaign &amp; Transit SLA
                   </h3>
                   <button
                     type="button"
@@ -1253,41 +1667,6 @@ export function ControlTowerView({
                         className="w-full min-h-[42px] px-3 py-2 font-mono text-sm border border-[#c6d4e8] rounded-md focus:outline-none focus:border-[#0b74b0]"
                       />
                     </div>
-                  </div>
-
-                  <div className="pt-3 border-t border-[#eaf0f8] space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                        <Lock className="w-3.5 h-3.5 text-[#0b74b0]" />
-                        <span>Optional 4–6 Digit Shift PIN</span>
-                      </label>
-                      {config.pinProtected && (
-                        <label className="text-xs text-slate-600 flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={clearPin}
-                            onChange={(e) => setClearPin(e.target.checked)}
-                          />
-                          <span>Disable PIN</span>
-                        </label>
-                      )}
-                    </div>
-                    {!clearPin && (
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        maxLength={6}
-                        value={draftPin}
-                        onChange={(e) => setDraftPin(e.target.value.replace(/\D/g, ''))}
-                        placeholder={
-                          config.pinProtected
-                            ? 'Leave blank to keep existing PIN'
-                            : 'Optional — leave blank for open capture'
-                        }
-                        className="w-full min-h-[42px] px-3 py-2 font-mono text-sm border border-[#c6d4e8] rounded-md focus:outline-none focus:border-[#0b74b0]"
-                      />
-                    )}
                   </div>
 
                   {slaError && (

@@ -1,75 +1,8 @@
 {
   "entities": {
-    "Operator": {
-      "title": "Operator",
-      "description": "Authorized station profile mapping a signed-in user to an RMX plant, unloading point, or Control Tower role (contains no PII).",
-      "type": "object",
-      "properties": {
-        "uid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "displayName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "role": {
-          "type": "string",
-          "enum": ["pending", "dispatcher", "receiver", "supervisor"]
-        },
-        "assignedPlantId": {
-          "type": "string",
-          "maxLength": 16,
-          "pattern": "^(|RMX-(0[1-9]|10))$"
-        },
-        "assignedPointId": {
-          "type": "string",
-          "maxLength": 16,
-          "pattern": "^(|UP-0[1-5])$"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "uid",
-        "displayName",
-        "role",
-        "assignedPlantId",
-        "assignedPointId",
-        "createdAt",
-        "updatedAt"
-      ]
-    },
-    "AdminRecord": {
-      "title": "AdminRecord",
-      "description": "Trusted marker document granting Control Tower administrative privileges.",
-      "type": "object",
-      "properties": {
-        "uid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "grantedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["uid", "grantedAt"]
-    },
     "ProjectConfig": {
       "title": "ProjectConfig",
-      "description": "Campaign target volume (21,000 m3) and transit SLA thresholds for the continuous concrete pour.",
+      "description": "Shared campaign target volume (21,000 m3) and transit SLA thresholds synced live across all users.",
       "type": "object",
       "properties": {
         "projectName": {
@@ -112,13 +45,13 @@
         },
         "tmId": {
           "type": "string",
-          "minLength": 3,
+          "minLength": 2,
           "maxLength": 24,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "tmNumber": {
           "type": "string",
-          "minLength": 3,
+          "minLength": 2,
           "maxLength": 24
         },
         "plantId": {
@@ -220,7 +153,7 @@
     },
     "DriverContact": {
       "title": "DriverContact",
-      "description": "PII-isolated optional driver mobile contact linked to a trip.",
+      "description": "Optional driver mobile contact isolated in a per-trip subcollection.",
       "type": "object",
       "properties": {
         "tripId": {
@@ -237,7 +170,7 @@
         },
         "driverMobile": {
           "type": "string",
-          "minLength": 6,
+          "minLength": 5,
           "maxLength": 24,
           "pattern": "^[0-9+\\-\\s()]+$"
         },
@@ -250,18 +183,18 @@
     },
     "Mixer": {
       "title": "Mixer",
-      "description": "Fleet lock and cumulative volume record per Transit Mixer registration number.",
+      "description": "Shared fleet lock and cumulative volume record per Transit Mixer registration number.",
       "type": "object",
       "properties": {
         "tmId": {
           "type": "string",
-          "minLength": 3,
+          "minLength": 2,
           "maxLength": 24,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "tmNumber": {
           "type": "string",
-          "minLength": 3,
+          "minLength": 2,
           "maxLength": 24
         },
         "status": {
@@ -307,29 +240,21 @@
     }
   },
   "firestore": {
-    "/operators/{uid}": {
-      "schema": { "$ref": "#/entities/Operator" },
-      "description": "Operator station assignments without PII."
-    },
-    "/admins/{uid}": {
-      "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Trusted Control Tower admin registry."
-    },
     "/projectConfig/{configId}": {
       "schema": { "$ref": "#/entities/ProjectConfig" },
-      "description": "Pour target and SLA timing thresholds."
+      "description": "Shared pour target and SLA timing thresholds synced across all users."
     },
     "/trips/{tripId}": {
       "schema": { "$ref": "#/entities/Trip" },
-      "description": "Transit mixer dispatch, arrival, and unloading completion ledger."
+      "description": "Shared live transit mixer dispatch, arrival, and unloading completion ledger."
     },
     "/trips/{tripId}/contact/{contactId}": {
       "schema": { "$ref": "#/entities/DriverContact" },
-      "description": "PII-isolated optional driver mobile number."
+      "description": "Optional driver mobile number for an individual trip."
     },
     "/mixers/{tmId}": {
       "schema": { "$ref": "#/entities/Mixer" },
-      "description": "Atomic fleet availability lock preventing duplicate active dispatches."
+      "description": "Shared atomic fleet availability lock preventing concurrent duplicate dispatches."
     }
   }
 }

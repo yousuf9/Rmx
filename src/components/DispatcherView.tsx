@@ -8,8 +8,8 @@ import {
   PRESET_QUANTITIES,
   RMX_PLANTS,
 } from '../constants/stations';
-import { deleteTrip, dispatchTransitMixer, fetchInitialState } from '../lib/api';
-import type { LiveAppState, MixerRecord, TripRecord } from '../types/domain';
+import { deleteTrip, dispatchTransitMixer } from '../lib/api';
+import type { MixerRecord, TripRecord } from '../types/domain';
 
 interface DispatcherViewProps {
   selectedPlantId: string;
@@ -19,8 +19,6 @@ interface DispatcherViewProps {
   onChangeOperatorName: (name: string) => void;
   trips: TripRecord[];
   mixers: MixerRecord[];
-  onRequirePin: () => void;
-  onSyncState: (state: LiveAppState) => void;
 }
 
 export function DispatcherView({
@@ -31,8 +29,6 @@ export function DispatcherView({
   onChangeOperatorName,
   trips,
   mixers,
-  onRequirePin,
-  onSyncState,
 }: DispatcherViewProps) {
   const [tmNumber, setTmNumber] = useState('');
   const [quantity, setQuantity] = useState('7.5');
@@ -123,23 +119,13 @@ export function DispatcherView({
         driverMobile,
         notes,
       });
-      if (result.state) {
-        onSyncState(result.state);
-      } else {
-        const fresh = await fetchInitialState().catch(() => null);
-        if (fresh) onSyncState(fresh);
-      }
       setLastReceipt(result.trip);
       setTmNumber('');
       setDriverMobile('');
       setNotes('');
     } catch (err) {
-      const e2 = err as Error & { code?: string };
-      if (e2.code === 'PIN_REQUIRED') {
-        onRequirePin();
-      } else {
-        setError(e2.message || 'Unable to dispatch transit mixer.');
-      }
+      const e2 = err as Error;
+      setError(e2.message || 'Unable to dispatch transit mixer.');
     } finally {
       setSubmitting(false);
     }
@@ -149,23 +135,13 @@ export function DispatcherView({
     setDeletingTripId(trip.id);
     setError(null);
     try {
-      const result = await deleteTrip(trip.id);
-      if (result.state) {
-        onSyncState(result.state);
-      } else {
-        const fresh = await fetchInitialState().catch(() => null);
-        if (fresh) onSyncState(fresh);
-      }
+      await deleteTrip(trip.id);
       if (lastReceipt?.id === trip.id) {
         setLastReceipt(null);
       }
     } catch (err) {
-      const e2 = err as Error & { code?: string };
-      if (e2.code === 'PIN_REQUIRED') {
-        onRequirePin();
-      } else {
-        setError(e2.message || 'Unable to delete trip entry.');
-      }
+      const e2 = err as Error;
+      setError(e2.message || 'Unable to delete trip entry.');
     } finally {
       setDeletingTripId(null);
     }

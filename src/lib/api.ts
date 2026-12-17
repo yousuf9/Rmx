@@ -1,81 +1,281 @@
-import type { LiveAppState, ProjectConfig, TripRecord } from '../types/domain';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  Timestamp,
+  where,
+  writeBatch,
+  type DocumentData,
+} from 'firebase/firestore';
+import {
+  DEFAULT_CAMPAIGN_CONFIG,
+  formatTmNumber,
+  generateTripCode,
+  getPlantById,
+  getPointById,
+  normalizeTmId,
+  RMX_PLANTS,
+  UNLOADING_POINTS,
+} from '../constants/stations';
+import type {
+  LiveAppState,
+  MixerRecord,
+  MixerStatus,
+  ProjectConfig,
+  TripRecord,
+  TripStatus,
+} from '../types/domain';
+import { db, handleFirestoreError, OperationType } from './firebase';
 
-let activeShiftPin = '';
+const CONFIG_COLLECTION = 'projectConfig';
+const CONFIG_DOC_ID = 'pour_campaign';
+const TRIPS_COLLECTION = 'trips';
+const MIXERS_COLLECTION = 'mixers';
 
-export function setClientShiftPin(pin: string): void {
-  activeShiftPin = pin.trim();
+function getOrCreateDeviceActorId(): string {
+  try {
+    const existing = window.localStorage.getItem('mixflow_device_id');
+    if (existing && /^[a-zA-Z0-9_-]{4,64}$/.test(existing)) {
+      return existing;
+    }
+    const generated = `op_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    window.localStorage.setItem('mixflow_device_id', generated);
+    return generated;
+  } catch {
+    return 'field_operator';
+  }
 }
 
-export function getClientShiftPin(): string {
-  return activeShiftPin;
+function tsToIso(value: unknown, fallbackIso: string | null = null): string | null {
+  if (!value) return fallbackIso;
+  if (value instanceof Timestamp) {
+    return value.toDate().toISOString();
+  }
+  if (typeof value === 'object' && value !== null && 'toDate' in value) {
+    const fn = (value as { toDate?: () => Date }).toDate;
+    if (typeof fn === 'function') {
+      return fn.call(value).toISOString();
+    }
+  }
+  if (typeof value === 'string') return value;
+  return fallbackIso;
 }
 
-async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const headers = new Headers(options.headers);
-  if (!headers.has('Content-Type') && options.body) {
-    headers.set('Content-Type', 'application/json');
-  }
-  if (activeShiftPin) {
-    headers.set('x-shift-pin', activeShiftPin);
-  }
-
-  const response = await fetch(url, {
-    cache: 'no-store',
-    ...options,
-    headers,
-  });
-  const data = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
-
-  if (!response.ok) {
-    const err = new Error(data.error || `Request failed (${response.status})`) as Error & {
-      code?: string;
+function mapConfigDoc(data: DocumentData | undefined): ProjectConfig {
+  if (!data) {
+    return {
+      ...DEFAULT_CAMPAIGN_CONFIG,
+      pinProtected: false,
+      updatedAt: null,
     };
-    err.code = data.code;
-    throw err;
   }
+  return {
+    projectName:
+      typeof data.projectName === 'string' && data.projectName.trim()
+        ? data.projectName
+        : DEFAULT_CAMPAIGN_CONFIG.projectName,
+    targetVolumeM3:
+      typeof data.targetVolumeM3 === 'number'
+        ? data.targetVolumeM3
+        : DEFAULT_CAMPAIGN_CONFIG.targetVolumeM3,
+    warningMinutes:
+      typeof data.warningMinutes === 'number'
+        ? data.warningMinutes
+        : DEFAULT_CAMPAIGN_CONFIG.warningMinutes,
+    overdueMinutes:
+      typeof data.overdueMinutes === 'number'
+        ? data.overdueMinutes
+        : DEFAULT_CAMPAIGN_CONFIG.overdueMinutes,
+    pinProtected: false,
+    updatedAt: tsToIso(data.updatedAt, null),
+  };
+}
 
-  return data as T;
+function mapTripDoc(id: string, data: DocumentData): TripRecord {
+  const nowIso = new Date().toISOString();
+  const status = (data.status as TripStatus) || 'IN_TRANSIT';
+  const dispatchedAt = tsToIso(data.dispatchedAt, nowIso) ?? nowIso;
+  const arrivedAt =
+    status === 'IN_TRANSIT' ? null : tsToIso(data.arrivedAt, nowIso);
+  const completedAt =
+    status === 'COMPLETED' ? tsToIso(data.completedAt, nowIso) : null;
+
+  return {
+    id,
+    tripCode: String(data.tripCode || id),
+    tmId: String(data.tmId || ''),
+    tmNumber: String(data.tmNumber || ''),
+    plantId: String(data.plantId || ''),
+    plantName: String(data.plantName || ''),
+    quantityM3: Number(data.quantityM3 || 0),
+    status,
+    dispatcherName: String(data.dispatcherName || 'Plant Operator'),
+    dispatchedAt,
+    unloadingPointId: String(data.unloadingPointId || ''),
+    unloadingPointName: String(data.unloadingPointName || ''),
+    receiverName: String(data.receiverName || ''),
+    arrivedAt,
+    completedAt,
+    hasDriverContact: Boolean(data.hasDriverContact),
+    notes: String(data.notes || ''),
+    updatedAt: tsToIso(data.updatedAt, nowIso) ?? nowIso,
+  };
+}
+
+function mapMixerDoc(id: string, data: DocumentData): MixerRecord {
+  const nowIso = new Date().toISOString();
+  return {
+    tmId: String(data.tmId || id),
+    tmNumber: String(data.tmNumber || id),
+    status: (data.status as MixerStatus) || 'AVAILABLE',
+    activeTripId: String(data.activeTripId || ''),
+    lastPlantId: String(data.lastPlantId || ''),
+    lastPointId: String(data.lastPointId || ''),
+    totalTrips: Number(data.totalTrips || 0),
+    totalVolumeM3: Number(data.totalVolumeM3 || 0),
+    updatedAt: tsToIso(data.updatedAt, nowIso) ?? nowIso,
+  };
+}
+
+function isFirestoreSystemError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { code?: string }).code;
+  const message = (err as { message?: string }).message || '';
+  return (
+    code === 'permission-denied' ||
+    code === 'unauthenticated' ||
+    code === 'failed-precondition' ||
+    code === 'resource-exhausted' ||
+    message.toLowerCase().includes('permission') ||
+    message.toLowerCase().includes('insufficient') ||
+    message.toLowerCase().includes('quota')
+  );
 }
 
 export async function fetchInitialState(): Promise<LiveAppState> {
-  return apiRequest<LiveAppState>('/api/state');
+  let configData: DocumentData | undefined;
+  let trips: TripRecord[] = [];
+  let mixers: MixerRecord[] = [];
+
+  try {
+    const cfgSnap = await getDoc(doc(db, CONFIG_COLLECTION, CONFIG_DOC_ID));
+    configData = cfgSnap.exists() ? cfgSnap.data() : undefined;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `${CONFIG_COLLECTION}/${CONFIG_DOC_ID}`);
+  }
+
+  try {
+    const tripsSnap = await getDocs(
+      query(collection(db, TRIPS_COLLECTION), orderBy('dispatchedAt', 'desc'), limit(500)),
+    );
+    trips = tripsSnap.docs.map((d) => mapTripDoc(d.id, d.data()));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, TRIPS_COLLECTION);
+  }
+
+  try {
+    const mixersSnap = await getDocs(query(collection(db, MIXERS_COLLECTION), limit(250)));
+    mixers = mixersSnap.docs.map((d) => mapMixerDoc(d.id, d.data()));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, MIXERS_COLLECTION);
+  }
+
+  return {
+    config: mapConfigDoc(configData),
+    trips,
+    mixers,
+  };
 }
 
 export function subscribeLiveState(
   onUpdate: (state: LiveAppState) => void,
   onStatusChange?: (connected: boolean) => void,
+  onError?: (error: Error) => void,
 ): () => void {
-  const source = new EventSource('/api/events');
+  let latestConfig: ProjectConfig = {
+    ...DEFAULT_CAMPAIGN_CONFIG,
+    pinProtected: false,
+    updatedAt: null,
+  };
+  let latestTrips: TripRecord[] = [];
+  let latestMixers: MixerRecord[] = [];
 
-  source.addEventListener('state', (event) => {
-    try {
-      const parsed = JSON.parse((event as MessageEvent<string>).data) as LiveAppState;
-      onUpdate(parsed);
+  let tripsLoaded = false;
+  let mixersLoaded = false;
+  let configLoaded = false;
+
+  const emitIfReady = () => {
+    if (tripsLoaded && mixersLoaded && configLoaded) {
+      onUpdate({
+        config: latestConfig,
+        trips: latestTrips,
+        mixers: latestMixers,
+      });
       onStatusChange?.(true);
-    } catch {
-      // ignore malformed frame
     }
-  });
-
-  source.onopen = () => {
-    onStatusChange?.(true);
   };
 
-  source.onerror = () => {
+  const forwardError = (err: unknown, op: OperationType, path: string) => {
     onStatusChange?.(false);
+    try {
+      handleFirestoreError(err, op, path);
+    } catch (wrapped) {
+      if (onError) {
+        onError(wrapped as Error);
+      } else {
+        throw wrapped;
+      }
+    }
   };
+
+  const unsubConfig = onSnapshot(
+    doc(db, CONFIG_COLLECTION, CONFIG_DOC_ID),
+    (snap) => {
+      latestConfig = mapConfigDoc(snap.exists() ? snap.data() : undefined);
+      configLoaded = true;
+      emitIfReady();
+    },
+    (error) => {
+      forwardError(error, OperationType.GET, `${CONFIG_COLLECTION}/${CONFIG_DOC_ID}`);
+    },
+  );
+
+  const unsubTrips = onSnapshot(
+    query(collection(db, TRIPS_COLLECTION), orderBy('dispatchedAt', 'desc'), limit(500)),
+    (snap) => {
+      latestTrips = snap.docs.map((d) => mapTripDoc(d.id, d.data()));
+      tripsLoaded = true;
+      emitIfReady();
+    },
+    (error) => {
+      forwardError(error, OperationType.LIST, TRIPS_COLLECTION);
+    },
+  );
+
+  const unsubMixers = onSnapshot(
+    query(collection(db, MIXERS_COLLECTION), limit(250)),
+    (snap) => {
+      latestMixers = snap.docs.map((d) => mapMixerDoc(d.id, d.data()));
+      mixersLoaded = true;
+      emitIfReady();
+    },
+    (error) => {
+      forwardError(error, OperationType.LIST, MIXERS_COLLECTION);
+    },
+  );
 
   return () => {
-    source.close();
+    unsubConfig();
+    unsubTrips();
+    unsubMixers();
   };
-}
-
-export async function verifyShiftPin(pin: string): Promise<boolean> {
-  const res = await apiRequest<{ valid: boolean }>('/api/verify-pin', {
-    method: 'POST',
-    body: JSON.stringify({ pin }),
-  });
-  return res.valid;
 }
 
 export interface DispatchPayload {
@@ -90,10 +290,134 @@ export interface DispatchPayload {
 export async function dispatchTransitMixer(
   payload: DispatchPayload,
 ): Promise<{ trip: TripRecord; state?: LiveAppState }> {
-  return apiRequest<{ trip: TripRecord; state?: LiveAppState }>('/api/trips/dispatch', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+  const tmId = normalizeTmId(payload.tmNumber);
+  const tmNumber = formatTmNumber(payload.tmNumber);
+  const quantityM3 = Number(payload.quantityM3);
+  const plant = getPlantById(payload.plantId);
+  const dispatcherName =
+    String(payload.dispatcherName || 'Plant Operator').trim().slice(0, 80) || 'Plant Operator';
+  const driverMobile = String(payload.driverMobile || '').trim();
+  const notes = String(payload.notes || '').trim().slice(0, 200);
+
+  if (tmId.length < 2 || tmId.length > 24 || tmNumber.length < 2) {
+    throw new Error('Enter a valid TM registration number (2–24 characters).');
+  }
+  if (!Number.isFinite(quantityM3) || quantityM3 < 0.1 || quantityM3 > 15) {
+    throw new Error('Quantity must be between 0.1 and 15.0 m³.');
+  }
+  if (!plant) {
+    throw new Error('Selected RMX plant is invalid.');
+  }
+  if (
+    driverMobile.length > 0 &&
+    (driverMobile.length < 5 || driverMobile.length > 24 || !/^[0-9+\-\s()]+$/.test(driverMobile))
+  ) {
+    throw new Error('Driver mobile number must be 5–24 digits.');
+  }
+
+  const tripCode = generateTripCode();
+  const actorUid = getOrCreateDeviceActorId();
+  const tripRef = doc(db, TRIPS_COLLECTION, tripCode);
+  const mixerRef = doc(db, MIXERS_COLLECTION, tmId);
+  const contactRef = doc(db, TRIPS_COLLECTION, tripCode, 'contact', 'driver');
+  const cleanQty = Number(quantityM3.toFixed(2));
+  const hasDriverContact = driverMobile.length > 0;
+  const nowIso = new Date().toISOString();
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const mixerSnap = await tx.get(mixerRef);
+      if (mixerSnap.exists()) {
+        const existingMixer = mixerSnap.data();
+        if (existingMixer.status !== 'AVAILABLE') {
+          throw new Error(
+            `${existingMixer.tmNumber} is currently ${
+              existingMixer.status === 'IN_TRANSIT' ? 'IN TRANSIT' : 'UNLOADING ON SITE'
+            } (Trip ${existingMixer.activeTripId}). Complete unloading before dispatching again.`,
+          );
+        }
+        tx.update(mixerRef, {
+          tmNumber,
+          status: 'IN_TRANSIT',
+          activeTripId: tripCode,
+          lastPlantId: plant.id,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(mixerRef, {
+          tmId,
+          tmNumber,
+          status: 'IN_TRANSIT',
+          activeTripId: tripCode,
+          lastPlantId: plant.id,
+          lastPointId: '',
+          totalTrips: 0,
+          totalVolumeM3: 0,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      tx.set(tripRef, {
+        tripCode,
+        tmId,
+        tmNumber,
+        plantId: plant.id,
+        plantName: plant.name,
+        quantityM3: cleanQty,
+        status: 'IN_TRANSIT',
+        dispatcherUid: actorUid,
+        dispatcherName,
+        dispatchedAt: serverTimestamp(),
+        unloadingPointId: '',
+        unloadingPointName: '',
+        receiverUid: '',
+        receiverName: '',
+        arrivedAt: null,
+        completedAt: null,
+        hasDriverContact,
+        notes,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (hasDriverContact) {
+        tx.set(contactRef, {
+          tripId: tripCode,
+          dispatcherUid: actorUid,
+          driverMobile,
+          createdAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (error) {
+    if (isFirestoreSystemError(error)) {
+      handleFirestoreError(error, OperationType.WRITE, `${TRIPS_COLLECTION}/${tripCode}`);
+    }
+    throw error;
+  }
+
+  return {
+    trip: {
+      id: tripCode,
+      tripCode,
+      tmId,
+      tmNumber,
+      plantId: plant.id,
+      plantName: plant.name,
+      quantityM3: cleanQty,
+      status: 'IN_TRANSIT',
+      dispatcherName,
+      dispatchedAt: nowIso,
+      unloadingPointId: '',
+      unloadingPointName: '',
+      receiverName: '',
+      arrivedAt: null,
+      completedAt: null,
+      hasDriverContact,
+      notes,
+      updatedAt: nowIso,
+    },
+  };
 }
 
 export async function acknowledgeArrival(params: {
@@ -101,45 +425,225 @@ export async function acknowledgeArrival(params: {
   pointId: string;
   receiverName: string;
 }): Promise<{ trip: TripRecord; state?: LiveAppState }> {
-  return apiRequest<{ trip: TripRecord; state?: LiveAppState }>(
-    `/api/trips/${encodeURIComponent(params.tripId)}/arrive`,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        pointId: params.pointId,
-        receiverName: params.receiverName,
-      }),
-    },
-  );
+  const point = getPointById(params.pointId);
+  if (!point) {
+    throw new Error('Selected unloading point is invalid.');
+  }
+
+  const receiverName =
+    String(params.receiverName || 'Site Receiver').trim().slice(0, 80) || 'Site Receiver';
+  const actorUid = getOrCreateDeviceActorId();
+  const tripRef = doc(db, TRIPS_COLLECTION, params.tripId);
+  const nowIso = new Date().toISOString();
+  let updatedTrip: TripRecord | null = null;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const tripSnap = await tx.get(tripRef);
+      if (!tripSnap.exists()) {
+        throw new Error('Trip not found.');
+      }
+      const tripData = tripSnap.data();
+      if (tripData.status !== 'IN_TRANSIT') {
+        throw new Error(`Trip ${tripData.tripCode} is already ${tripData.status}.`);
+      }
+
+      const mixerRef = doc(db, MIXERS_COLLECTION, String(tripData.tmId));
+      const mixerSnap = await tx.get(mixerRef);
+      if (!mixerSnap.exists()) {
+        throw new Error('Associated mixer lock record not found.');
+      }
+
+      tx.update(tripRef, {
+        status: 'ARRIVED',
+        unloadingPointId: point.id,
+        unloadingPointName: point.name,
+        receiverUid: actorUid,
+        receiverName,
+        arrivedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(mixerRef, {
+        status: 'ARRIVED',
+        lastPointId: point.id,
+        updatedAt: serverTimestamp(),
+      });
+
+      updatedTrip = {
+        ...mapTripDoc(tripSnap.id, tripData),
+        status: 'ARRIVED',
+        unloadingPointId: point.id,
+        unloadingPointName: point.name,
+        receiverName,
+        arrivedAt: nowIso,
+        updatedAt: nowIso,
+      };
+    });
+  } catch (error) {
+    if (isFirestoreSystemError(error)) {
+      handleFirestoreError(error, OperationType.UPDATE, `${TRIPS_COLLECTION}/${params.tripId}`);
+    }
+    throw error;
+  }
+
+  if (!updatedTrip) {
+    throw new Error('Failed to acknowledge arrival.');
+  }
+
+  return { trip: updatedTrip };
 }
 
 export async function completeUnloading(
   tripId: string,
 ): Promise<{ trip: TripRecord; state?: LiveAppState }> {
-  return apiRequest<{ trip: TripRecord; state?: LiveAppState }>(
-    `/api/trips/${encodeURIComponent(tripId)}/complete`,
-    {
-      method: 'POST',
-    },
-  );
+  const tripRef = doc(db, TRIPS_COLLECTION, tripId);
+  const nowIso = new Date().toISOString();
+  let updatedTrip: TripRecord | null = null;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const tripSnap = await tx.get(tripRef);
+      if (!tripSnap.exists()) {
+        throw new Error('Trip not found.');
+      }
+      const tripData = tripSnap.data();
+      if (tripData.status !== 'ARRIVED') {
+        throw new Error('Only ARRIVED mixers can be marked as unloading completed.');
+      }
+
+      const mixerRef = doc(db, MIXERS_COLLECTION, String(tripData.tmId));
+      const mixerSnap = await tx.get(mixerRef);
+      if (!mixerSnap.exists()) {
+        throw new Error('Associated mixer lock record not found.');
+      }
+      const mixerData = mixerSnap.data();
+      const nextTrips = Number(mixerData.totalTrips || 0) + 1;
+      const nextVol = Number((Number(mixerData.totalVolumeM3 || 0) + Number(tripData.quantityM3 || 0)).toFixed(2));
+
+      tx.update(tripRef, {
+        status: 'COMPLETED',
+        completedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(mixerRef, {
+        status: 'AVAILABLE',
+        activeTripId: '',
+        totalTrips: nextTrips,
+        totalVolumeM3: nextVol,
+        updatedAt: serverTimestamp(),
+      });
+
+      updatedTrip = {
+        ...mapTripDoc(tripSnap.id, tripData),
+        status: 'COMPLETED',
+        completedAt: nowIso,
+        updatedAt: nowIso,
+      };
+    });
+  } catch (error) {
+    if (isFirestoreSystemError(error)) {
+      handleFirestoreError(error, OperationType.UPDATE, `${TRIPS_COLLECTION}/${tripId}`);
+    }
+    throw error;
+  }
+
+  if (!updatedTrip) {
+    throw new Error('Failed to complete unloading.');
+  }
+
+  return { trip: updatedTrip };
 }
 
 export async function deleteTrip(
   tripId: string,
 ): Promise<{ deletedTripId: string; state?: LiveAppState }> {
-  return apiRequest<{ deletedTripId: string; state?: LiveAppState }>(
-    `/api/trips/${encodeURIComponent(tripId)}`,
-    {
-      method: 'DELETE',
-    },
-  );
+  const tripRef = doc(db, TRIPS_COLLECTION, tripId);
+
+  try {
+    const initialSnap = await getDoc(tripRef);
+    if (!initialSnap.exists()) {
+      return { deletedTripId: tripId };
+    }
+    const tmId = String(initialSnap.data().tmId || '');
+
+    const sameMixerSnap = await getDocs(
+      query(collection(db, TRIPS_COLLECTION), where('tmId', '==', tmId), limit(500)),
+    );
+    const remainingTrips = sameMixerSnap.docs
+      .filter((d) => d.id !== tripId)
+      .map((d) => mapTripDoc(d.id, d.data()))
+      .sort((a, b) => Date.parse(b.dispatchedAt) - Date.parse(a.dispatchedAt));
+
+    const mixerRef = doc(db, MIXERS_COLLECTION, tmId);
+    const contactRef = doc(db, TRIPS_COLLECTION, tripId, 'contact', 'driver');
+
+    await runTransaction(db, async (tx) => {
+      const tripSnap = await tx.get(tripRef);
+      if (!tripSnap.exists()) return;
+      const tripData = tripSnap.data();
+
+      const mixerSnap = await tx.get(mixerRef);
+      const contactSnap = tripData.hasDriverContact ? await tx.get(contactRef) : null;
+
+      tx.delete(tripRef);
+      if (contactSnap && contactSnap.exists()) {
+        tx.delete(contactRef);
+      }
+
+      if (!mixerSnap.exists()) return;
+
+      if (remainingTrips.length === 0) {
+        tx.delete(mixerRef);
+      } else {
+        const currentMixer = mixerSnap.data();
+        const activeTrip = remainingTrips.find((t) => t.status !== 'COMPLETED') ?? null;
+        const completedTrips = remainingTrips.filter((t) => t.status === 'COMPLETED');
+        const latestTrip = remainingTrips[0];
+        const latestWithPoint = remainingTrips.find((t) => Boolean(t.unloadingPointId));
+
+        const recomputedTrips = Math.min(
+          Number(currentMixer.totalTrips || 0),
+          completedTrips.length,
+        );
+        const rawVolume = Number(
+          completedTrips.reduce((sum, t) => sum + t.quantityM3, 0).toFixed(2),
+        );
+        const recomputedVolume = Math.min(Number(currentMixer.totalVolumeM3 || 0), rawVolume);
+
+        tx.update(mixerRef, {
+          tmNumber: latestTrip.tmNumber,
+          status: activeTrip ? (activeTrip.status as MixerStatus) : 'AVAILABLE',
+          activeTripId: activeTrip ? activeTrip.id : '',
+          lastPlantId: latestTrip.plantId,
+          lastPointId: latestWithPoint ? latestWithPoint.unloadingPointId : '',
+          totalTrips: recomputedTrips,
+          totalVolumeM3: recomputedVolume,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (error) {
+    if (isFirestoreSystemError(error)) {
+      handleFirestoreError(error, OperationType.DELETE, `${TRIPS_COLLECTION}/${tripId}`);
+    }
+    throw error;
+  }
+
+  return { deletedTripId: tripId };
 }
 
 export async function fetchDriverContact(tripId: string): Promise<string | null> {
-  const res = await apiRequest<{ driverMobile: string | null }>(
-    `/api/trips/${encodeURIComponent(tripId)}/contact`,
-  );
-  return res.driverMobile;
+  const path = `${TRIPS_COLLECTION}/${tripId}/contact/driver`;
+  try {
+    const snap = await getDoc(doc(db, TRIPS_COLLECTION, tripId, 'contact', 'driver'));
+    if (!snap.exists()) return null;
+    const val = snap.data().driverMobile;
+    return typeof val === 'string' ? val : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
 }
 
 export async function updateProjectConfig(params: {
@@ -147,18 +651,255 @@ export async function updateProjectConfig(params: {
   targetVolumeM3: number;
   warningMinutes: number;
   overdueMinutes: number;
-  shiftPin?: string;
 }): Promise<{ config: ProjectConfig; state?: LiveAppState }> {
-  return apiRequest<{ config: ProjectConfig; state?: LiveAppState }>('/api/config', {
-    method: 'PUT',
-    body: JSON.stringify(params),
-  });
+  const projectName = String(params.projectName || '').trim().slice(0, 100);
+  const targetVolumeM3 = Number(params.targetVolumeM3);
+  const warningMinutes = Math.round(Number(params.warningMinutes));
+  const overdueMinutes = Math.round(Number(params.overdueMinutes));
+
+  if (projectName.length < 2) {
+    throw new Error('Project name must be at least 2 characters.');
+  }
+  if (!Number.isFinite(targetVolumeM3) || targetVolumeM3 < 100 || targetVolumeM3 > 500000) {
+    throw new Error('Target volume must be between 100 and 500,000 m³.');
+  }
+  if (
+    !Number.isFinite(warningMinutes) ||
+    !Number.isFinite(overdueMinutes) ||
+    warningMinutes < 5 ||
+    overdueMinutes <= warningMinutes ||
+    overdueMinutes > 360
+  ) {
+    throw new Error('Overdue threshold must exceed warning threshold (5–360 min).');
+  }
+
+  const configRef = doc(db, CONFIG_COLLECTION, CONFIG_DOC_ID);
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(configRef);
+      const payload = {
+        projectName,
+        targetVolumeM3,
+        warningMinutes,
+        overdueMinutes,
+        updatedAt: serverTimestamp(),
+      };
+      if (snap.exists()) {
+        tx.update(configRef, payload);
+      } else {
+        tx.set(configRef, payload);
+      }
+    });
+  } catch (error) {
+    if (isFirestoreSystemError(error)) {
+      handleFirestoreError(error, OperationType.WRITE, `${CONFIG_COLLECTION}/${CONFIG_DOC_ID}`);
+    }
+    throw error;
+  }
+
+  return {
+    config: {
+      projectName,
+      targetVolumeM3,
+      warningMinutes,
+      overdueMinutes,
+      pinProtected: false,
+      updatedAt: new Date().toISOString(),
+    },
+  };
 }
 
 export async function seedDemoShift(): Promise<LiveAppState> {
-  return apiRequest<LiveAppState>('/api/demo-shift', { method: 'POST' });
+  try {
+    const existing = await getDocs(query(collection(db, TRIPS_COLLECTION), limit(1)));
+    if (!existing.empty) {
+      return fetchInitialState();
+    }
+
+    const nowMs = Date.now();
+    const min = 60_000;
+    const actorUid = getOrCreateDeviceActorId();
+
+    const demoEntries = [
+      {
+        code: 'TRP-DEMO-101',
+        tmNumber: 'TM-04-8821',
+        plantIndex: 2,
+        qty: 8.0,
+        status: 'IN_TRANSIT' as TripStatus,
+        dispatchedAgoMin: 74,
+        driverMobile: '+91 98201 44102',
+        notes: 'M40 Grade · Heavy junction traffic',
+      },
+      {
+        code: 'TRP-DEMO-102',
+        tmNumber: 'TM-01-4092',
+        plantIndex: 0,
+        qty: 7.5,
+        status: 'IN_TRANSIT' as TripStatus,
+        dispatchedAgoMin: 49,
+        driverMobile: '+91 98201 55210',
+        notes: 'M40 Grade · Slump 140mm',
+      },
+      {
+        code: 'TRP-DEMO-103',
+        tmNumber: 'TM-06-3118',
+        plantIndex: 5,
+        qty: 7.0,
+        status: 'IN_TRANSIT' as TripStatus,
+        dispatchedAgoMin: 23,
+        driverMobile: '+91 98201 66789',
+        notes: 'M35 Grade · Continuous raft pour',
+      },
+      {
+        code: 'TRP-DEMO-104',
+        tmNumber: 'TM-08-7740',
+        plantIndex: 7,
+        qty: 8.0,
+        status: 'IN_TRANSIT' as TripStatus,
+        dispatchedAgoMin: 11,
+        notes: 'M40 Grade · Priority boom slot',
+      },
+      {
+        code: 'TRP-DEMO-105',
+        tmNumber: 'TM-02-5219',
+        plantIndex: 1,
+        qty: 7.5,
+        status: 'ARRIVED' as TripStatus,
+        dispatchedAgoMin: 46,
+        arrivedAgoMin: 14,
+        pointIndex: 0,
+        notes: 'M40 Grade · Connected to Boom 1',
+      },
+      {
+        code: 'TRP-DEMO-106',
+        tmNumber: 'TM-05-6034',
+        plantIndex: 4,
+        qty: 9.0,
+        status: 'ARRIVED' as TripStatus,
+        dispatchedAgoMin: 38,
+        arrivedAgoMin: 7,
+        pointIndex: 2,
+        notes: 'M35 Grade · Pier cap pour',
+      },
+      {
+        code: 'TRP-DEMO-107',
+        tmNumber: 'TM-09-1184',
+        plantIndex: 8,
+        qty: 8.0,
+        status: 'COMPLETED' as TripStatus,
+        dispatchedAgoMin: 115,
+        arrivedAgoMin: 78,
+        completedAgoMin: 52,
+        pointIndex: 1,
+        notes: 'M40 Grade · Cleared & washed out',
+      },
+      {
+        code: 'TRP-DEMO-108',
+        tmNumber: 'TM-10-2950',
+        plantIndex: 9,
+        qty: 7.5,
+        status: 'COMPLETED' as TripStatus,
+        dispatchedAgoMin: 95,
+        arrivedAgoMin: 61,
+        completedAgoMin: 34,
+        pointIndex: 3,
+        notes: 'M40 Grade · Ready for re-dispatch',
+      },
+    ];
+
+    const batch = writeBatch(db);
+    for (const item of demoEntries) {
+      const plant = RMX_PLANTS[item.plantIndex];
+      const point = item.pointIndex !== undefined ? UNLOADING_POINTS[item.pointIndex] : undefined;
+      const tmId = normalizeTmId(item.tmNumber);
+
+      const tripRef = doc(db, TRIPS_COLLECTION, item.code);
+      const mixerRef = doc(db, MIXERS_COLLECTION, tmId);
+
+      batch.set(tripRef, {
+        tripCode: item.code,
+        tmId,
+        tmNumber: item.tmNumber,
+        plantId: plant.id,
+        plantName: plant.name,
+        quantityM3: item.qty,
+        status: item.status,
+        dispatcherUid: actorUid,
+        dispatcherName: 'Shift Dispatcher',
+        dispatchedAt: Timestamp.fromMillis(nowMs - item.dispatchedAgoMin * min),
+        unloadingPointId: point ? point.id : '',
+        unloadingPointName: point ? point.name : '',
+        receiverUid: point ? actorUid : '',
+        receiverName: point ? 'Site Receiver' : '',
+        arrivedAt:
+          item.arrivedAgoMin !== undefined
+            ? Timestamp.fromMillis(nowMs - item.arrivedAgoMin * min)
+            : null,
+        completedAt:
+          item.completedAgoMin !== undefined
+            ? Timestamp.fromMillis(nowMs - item.completedAgoMin * min)
+            : null,
+        hasDriverContact: Boolean(item.driverMobile),
+        notes: item.notes,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      batch.set(mixerRef, {
+        tmId,
+        tmNumber: item.tmNumber,
+        status: item.status === 'COMPLETED' ? 'AVAILABLE' : item.status,
+        activeTripId: item.status === 'COMPLETED' ? '' : item.code,
+        lastPlantId: plant.id,
+        lastPointId: point ? point.id : '',
+        totalTrips: item.status === 'COMPLETED' ? 1 : 0,
+        totalVolumeM3: item.status === 'COMPLETED' ? item.qty : 0,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (item.driverMobile) {
+        batch.set(doc(db, TRIPS_COLLECTION, item.code, 'contact', 'driver'), {
+          tripId: item.code,
+          dispatcherUid: actorUid,
+          driverMobile: item.driverMobile,
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
+    return fetchInitialState();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, TRIPS_COLLECTION);
+  }
 }
 
 export async function resetShiftData(): Promise<LiveAppState> {
-  return apiRequest<LiveAppState>('/api/reset-shift', { method: 'POST' });
+  try {
+    const [tripsSnap, mixersSnap] = await Promise.all([
+      getDocs(query(collection(db, TRIPS_COLLECTION), limit(500))),
+      getDocs(query(collection(db, MIXERS_COLLECTION), limit(250))),
+    ]);
+
+    const refsToDelete = [
+      ...tripsSnap.docs
+        .filter((d) => Boolean(d.data().hasDriverContact))
+        .map((d) => doc(db, TRIPS_COLLECTION, d.id, 'contact', 'driver')),
+      ...tripsSnap.docs.map((d) => d.ref),
+      ...mixersSnap.docs.map((d) => d.ref),
+    ];
+
+    for (let i = 0; i < refsToDelete.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const ref of refsToDelete.slice(i, i + 400)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+
+    return fetchInitialState();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, TRIPS_COLLECTION);
+  }
 }

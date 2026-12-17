@@ -7,8 +7,8 @@ import {
   getPointById,
   UNLOADING_POINTS,
 } from '../constants/stations';
-import { acknowledgeArrival, completeUnloading, deleteTrip, fetchInitialState } from '../lib/api';
-import type { LiveAppState, ProjectConfig, TripRecord } from '../types/domain';
+import { acknowledgeArrival, completeUnloading, deleteTrip } from '../lib/api';
+import type { ProjectConfig, TripRecord } from '../types/domain';
 
 interface ReceiverViewProps {
   selectedPointId: string;
@@ -18,8 +18,6 @@ interface ReceiverViewProps {
   onChangeOperatorName: (name: string) => void;
   trips: TripRecord[];
   config: ProjectConfig;
-  onRequirePin: () => void;
-  onSyncState: (state: LiveAppState) => void;
 }
 
 export function ReceiverView({
@@ -30,8 +28,6 @@ export function ReceiverView({
   onChangeOperatorName,
   trips,
   config,
-  onRequirePin,
-  onSyncState,
 }: ReceiverViewProps) {
   const [searchTm, setSearchTm] = useState('');
   const [selectedInboundId, setSelectedInboundId] = useState<string | null>(null);
@@ -94,17 +90,11 @@ export function ReceiverView({
     setBusyAction(`arrive-${trip.id}`);
     setFeedback(null);
     try {
-      const result = await acknowledgeArrival({
+      await acknowledgeArrival({
         tripId: trip.id,
         pointId: activePoint.id,
         receiverName: operatorName || `${activePoint.id} Receiver`,
       });
-      if (result.state) {
-        onSyncState(result.state);
-      } else {
-        const fresh = await fetchInitialState().catch(() => null);
-        if (fresh) onSyncState(fresh);
-      }
       setSearchTm('');
       setSelectedInboundId(null);
       setSelectedArrivedId(trip.id);
@@ -113,15 +103,11 @@ export function ReceiverView({
         text: `Arrival confirmed for ${trip.tmNumber} (${trip.tripCode}) at ${activePoint.id}. Moved into unloading bay.`,
       });
     } catch (err) {
-      const e = err as Error & { code?: string };
-      if (e.code === 'PIN_REQUIRED') {
-        onRequirePin();
-      } else {
-        setFeedback({
-          type: 'error',
-          text: e.message || 'Failed to acknowledge arrival.',
-        });
-      }
+      const e = err as Error;
+      setFeedback({
+        type: 'error',
+        text: e.message || 'Failed to acknowledge arrival.',
+      });
     } finally {
       setBusyAction(null);
     }
@@ -131,28 +117,18 @@ export function ReceiverView({
     setBusyAction(`complete-${trip.id}`);
     setFeedback(null);
     try {
-      const result = await completeUnloading(trip.id);
-      if (result.state) {
-        onSyncState(result.state);
-      } else {
-        const fresh = await fetchInitialState().catch(() => null);
-        if (fresh) onSyncState(fresh);
-      }
+      await completeUnloading(trip.id);
       setSelectedArrivedId(null);
       setFeedback({
         type: 'success',
         text: `Unloading completed for ${trip.tmNumber} (${trip.quantityM3.toFixed(1)} m³ placed). Trip closed and mixer released for dispatch from any plant.`,
       });
     } catch (err) {
-      const e = err as Error & { code?: string };
-      if (e.code === 'PIN_REQUIRED') {
-        onRequirePin();
-      } else {
-        setFeedback({
-          type: 'error',
-          text: e.message || 'Failed to complete unloading.',
-        });
-      }
+      const e = err as Error;
+      setFeedback({
+        type: 'error',
+        text: e.message || 'Failed to complete unloading.',
+      });
     } finally {
       setBusyAction(null);
     }
@@ -162,13 +138,7 @@ export function ReceiverView({
     setBusyAction(`delete-${trip.id}`);
     setFeedback(null);
     try {
-      const result = await deleteTrip(trip.id);
-      if (result.state) {
-        onSyncState(result.state);
-      } else {
-        const fresh = await fetchInitialState().catch(() => null);
-        if (fresh) onSyncState(fresh);
-      }
+      await deleteTrip(trip.id);
       if (selectedInboundId === trip.id) setSelectedInboundId(null);
       if (selectedArrivedId === trip.id) setSelectedArrivedId(null);
       setFeedback({
@@ -176,15 +146,11 @@ export function ReceiverView({
         text: `Deleted entry ${trip.tmNumber} (${trip.tripCode}).`,
       });
     } catch (err) {
-      const e = err as Error & { code?: string };
-      if (e.code === 'PIN_REQUIRED') {
-        onRequirePin();
-      } else {
-        setFeedback({
-          type: 'error',
-          text: e.message || 'Failed to delete entry.',
-        });
-      }
+      const e = err as Error;
+      setFeedback({
+        type: 'error',
+        text: e.message || 'Failed to delete entry.',
+      });
     } finally {
       setBusyAction(null);
     }

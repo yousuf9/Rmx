@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ClipboardCheck, Factory, Lock, Radio, Truck, X } from 'lucide-react';
+import { ClipboardCheck, Factory, Radio, Truck } from 'lucide-react';
 import { ControlTowerView } from './components/ControlTowerView';
 import { DispatcherView } from './components/DispatcherView';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -11,12 +11,7 @@ import {
   getPlantById,
   getPointById,
 } from './constants/stations';
-import {
-  fetchInitialState,
-  setClientShiftPin,
-  subscribeLiveState,
-  verifyShiftPin,
-} from './lib/api';
+import { subscribeLiveState } from './lib/api';
 import type {
   ActiveTab,
   LiveAppState,
@@ -107,16 +102,7 @@ function MixFlowWorkspace() {
   });
   const [loading, setLoading] = useState(true);
   const [streamConnected, setStreamConnected] = useState(false);
-
-  const [showPinModal, setShowPinModal] = useState(false);
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState<string | null>(null);
-  const [checkingPin, setCheckingPin] = useState(false);
-
-  useEffect(() => {
-    const savedPin = window.localStorage.getItem('mixflow_shift_pin') || '';
-    if (savedPin) setClientShiftPin(savedPin);
-  }, []);
+  const [fatalError, setFatalError] = useState<Error | null>(null);
 
   useEffect(() => {
     if (!stationLockedByUrl) {
@@ -146,19 +132,6 @@ function MixFlowWorkspace() {
   useEffect(() => {
     let active = true;
 
-    const refreshSnapshot = async () => {
-      try {
-        const snapshot = await fetchInitialState();
-        if (active) {
-          applyLiveState(snapshot);
-        }
-      } catch {
-        if (active) setLoading(false);
-      }
-    };
-
-    void refreshSnapshot();
-
     const unsubscribe = subscribeLiveState(
       (next) => {
         if (!active) return;
@@ -167,46 +140,20 @@ function MixFlowWorkspace() {
       (connected) => {
         if (active) setStreamConnected(connected);
       },
+      (err) => {
+        if (active) setFatalError(err);
+      },
     );
-
-    const onVisibilityOrFocus = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshSnapshot();
-      }
-    };
-    window.addEventListener('focus', onVisibilityOrFocus);
-    document.addEventListener('visibilitychange', onVisibilityOrFocus);
-
-    const pollIntervalMs = streamConnected ? 10_000 : 3_000;
-    const pollTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void refreshSnapshot();
-      }
-    }, pollIntervalMs);
 
     return () => {
       active = false;
       unsubscribe();
-      window.removeEventListener('focus', onVisibilityOrFocus);
-      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
-      window.clearInterval(pollTimer);
     };
-  }, [streamConnected]);
+  }, []);
 
-  useEffect(() => {
-    let active = true;
-    void (async () => {
-      try {
-        const snapshot = await fetchInitialState();
-        if (active) applyLiveState(snapshot);
-      } catch {
-        // ignore transient refresh failure
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [activeTab]);
+  if (fatalError) {
+    throw fatalError;
+  }
 
   const activeCount = trips.filter((t) => t.status !== 'COMPLETED').length;
   const inTransitCount = trips.filter((t) => t.status === 'IN_TRANSIT').length;
@@ -221,27 +168,6 @@ function MixFlowWorkspace() {
       setSelectedPointId(stationId);
       setStationLockedByUrl(false);
       setActiveTab('receive');
-    }
-  };
-
-  const handleSubmitPin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setCheckingPin(true);
-    setPinError(null);
-    try {
-      const ok = await verifyShiftPin(pinInput);
-      if (ok) {
-        setClientShiftPin(pinInput.trim());
-        window.localStorage.setItem('mixflow_shift_pin', pinInput.trim());
-        setPinInput('');
-        setShowPinModal(false);
-      } else {
-        setPinError('Incorrect Shift PIN. Check with the Control Tower.');
-      }
-    } catch {
-      setPinError('Unable to verify PIN right now.');
-    } finally {
-      setCheckingPin(false);
     }
   };
 
@@ -327,20 +253,9 @@ function MixFlowWorkspace() {
             <div className="text-[11px] text-blue-300/60 font-medium">Active Station Context</div>
             <div className="text-xs font-semibold text-white truncate">{stationContextText}</div>
             <div className="text-[11px] text-blue-200/70 truncate">
-              {operatorName ? `Operator: ${operatorName}` : 'Open field capture'}
+              {operatorName ? `Operator: ${operatorName}` : 'Shared Live Sync'}
             </div>
           </div>
-
-          {config.pinProtected && (
-            <button
-              type="button"
-              onClick={() => setShowPinModal(true)}
-              className="w-full min-h-[38px] px-3 py-1.5 text-xs font-medium text-blue-100 bg-white/[0.06] border border-white/15 rounded-md hover:bg-white/[0.12] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Lock className="w-3.5 h-3.5 text-[#38bdf8]" />
-              <span>Unlock Shift PIN</span>
-            </button>
-          )}
         </div>
       </aside>
 
@@ -423,7 +338,6 @@ function MixFlowWorkspace() {
                   loading={loading}
                   streamConnected={streamConnected}
                   onNavigateTab={(tab) => setActiveTab(tab)}
-                  onRequirePin={() => setShowPinModal(true)}
                   onSyncState={applyLiveState}
                 />
               )}
@@ -437,8 +351,6 @@ function MixFlowWorkspace() {
                   onChangeOperatorName={setOperatorName}
                   trips={trips}
                   mixers={mixers}
-                  onRequirePin={() => setShowPinModal(true)}
-                  onSyncState={applyLiveState}
                 />
               )}
 
@@ -451,8 +363,6 @@ function MixFlowWorkspace() {
                   onChangeOperatorName={setOperatorName}
                   trips={trips}
                   config={config}
-                  onRequirePin={() => setShowPinModal(true)}
-                  onSyncState={applyLiveState}
                 />
               )}
 
@@ -492,68 +402,6 @@ function MixFlowWorkspace() {
           })}
         </div>
       </nav>
-
-      {/* Optional Shift PIN Modal */}
-      <AnimatePresence>
-        {showPinModal && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            className="fixed inset-0 z-50 bg-[#071936]/65 backdrop-blur-xs flex items-center justify-center p-4"
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="bg-white border border-[#dce4f0] rounded-lg max-w-sm w-full overflow-hidden shadow-xl"
-            >
-              <div className="h-[3px] w-full bg-adani-spectrum" aria-hidden="true" />
-              <div className="p-6 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-base font-bold text-[#071936]">Enter Shift PIN</h3>
-                  <button
-                    type="button"
-                    onClick={() => setShowPinModal(false)}
-                    className="w-8 h-8 rounded-md text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
-                    aria-label="Close PIN dialog"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  This pour shift requires a numeric PIN. Enter it once to unlock dispatch and
-                  receipt actions on this device.
-                </p>
-                <form onSubmit={handleSubmitPin} className="space-y-3">
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    maxLength={6}
-                    required
-                    autoFocus
-                    value={pinInput}
-                    onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
-                    placeholder="4–6 digit PIN"
-                    className="w-full min-h-[48px] px-4 py-2.5 font-mono text-center text-lg tracking-[0.25em] border border-[#c6d4e8] rounded-md focus:outline-none focus:border-[#0b74b0]"
-                  />
-                  {pinError && <div className="text-xs text-[#bd3861] font-medium">{pinError}</div>}
-                  <button
-                    type="submit"
-                    disabled={checkingPin || pinInput.length < 4}
-                    className="w-full min-h-[46px] px-4 py-2.5 bg-[#071936] text-white text-sm font-semibold rounded-md hover:bg-[#0e2750] disabled:opacity-50 transition-colors cursor-pointer"
-                  >
-                    {checkingPin ? 'Verifying...' : 'Unlock Device'}
-                  </button>
-                </form>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }
