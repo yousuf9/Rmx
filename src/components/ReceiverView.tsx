@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, CheckCircle2, MapPin, Search, Truck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, MapPin, Search, Trash2, Truck } from 'lucide-react';
 import {
   formatDuration,
   formatShortTime,
   getPointById,
   UNLOADING_POINTS,
 } from '../constants/stations';
-import { acknowledgeArrival, completeUnloading } from '../lib/api';
-import type { ProjectConfig, TripRecord } from '../types/domain';
+import { acknowledgeArrival, completeUnloading, deleteTrip, fetchInitialState } from '../lib/api';
+import type { LiveAppState, ProjectConfig, TripRecord } from '../types/domain';
 
 interface ReceiverViewProps {
   selectedPointId: string;
@@ -19,6 +19,7 @@ interface ReceiverViewProps {
   trips: TripRecord[];
   config: ProjectConfig;
   onRequirePin: () => void;
+  onSyncState: (state: LiveAppState) => void;
 }
 
 export function ReceiverView({
@@ -30,6 +31,7 @@ export function ReceiverView({
   trips,
   config,
   onRequirePin,
+  onSyncState,
 }: ReceiverViewProps) {
   const [searchTm, setSearchTm] = useState('');
   const [selectedInboundId, setSelectedInboundId] = useState<string | null>(null);
@@ -92,11 +94,17 @@ export function ReceiverView({
     setBusyAction(`arrive-${trip.id}`);
     setFeedback(null);
     try {
-      await acknowledgeArrival({
+      const result = await acknowledgeArrival({
         tripId: trip.id,
         pointId: activePoint.id,
         receiverName: operatorName || `${activePoint.id} Receiver`,
       });
+      if (result.state) {
+        onSyncState(result.state);
+      } else {
+        const fresh = await fetchInitialState().catch(() => null);
+        if (fresh) onSyncState(fresh);
+      }
       setSearchTm('');
       setSelectedInboundId(null);
       setSelectedArrivedId(trip.id);
@@ -123,7 +131,13 @@ export function ReceiverView({
     setBusyAction(`complete-${trip.id}`);
     setFeedback(null);
     try {
-      await completeUnloading(trip.id);
+      const result = await completeUnloading(trip.id);
+      if (result.state) {
+        onSyncState(result.state);
+      } else {
+        const fresh = await fetchInitialState().catch(() => null);
+        if (fresh) onSyncState(fresh);
+      }
       setSelectedArrivedId(null);
       setFeedback({
         type: 'success',
@@ -137,6 +151,38 @@ export function ReceiverView({
         setFeedback({
           type: 'error',
           text: e.message || 'Failed to complete unloading.',
+        });
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDeleteTrip = async (trip: TripRecord) => {
+    setBusyAction(`delete-${trip.id}`);
+    setFeedback(null);
+    try {
+      const result = await deleteTrip(trip.id);
+      if (result.state) {
+        onSyncState(result.state);
+      } else {
+        const fresh = await fetchInitialState().catch(() => null);
+        if (fresh) onSyncState(fresh);
+      }
+      if (selectedInboundId === trip.id) setSelectedInboundId(null);
+      if (selectedArrivedId === trip.id) setSelectedArrivedId(null);
+      setFeedback({
+        type: 'success',
+        text: `Deleted entry ${trip.tmNumber} (${trip.tripCode}).`,
+      });
+    } catch (err) {
+      const e = err as Error & { code?: string };
+      if (e.code === 'PIN_REQUIRED') {
+        onRequirePin();
+      } else {
+        setFeedback({
+          type: 'error',
+          text: e.message || 'Failed to delete entry.',
         });
       }
     } finally {
@@ -312,11 +358,9 @@ export function ReceiverView({
                 const isSelected = selectedInboundTrip?.id === trip.id;
 
                 return (
-                  <button
+                  <div
                     key={trip.id}
-                    type="button"
-                    onClick={() => setSelectedInboundId(trip.id)}
-                    className={`w-full text-left px-5 py-3.5 transition-colors duration-150 flex items-center justify-between gap-3 cursor-pointer ${
+                    className={`flex items-stretch transition-colors duration-150 ${
                       isSelected
                         ? 'bg-[#071936] text-white'
                         : isOverdue
@@ -324,63 +368,86 @@ export function ReceiverView({
                           : 'hover:bg-[#f7faff]'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`font-mono text-sm font-bold ${
-                            isSelected ? 'text-white' : 'text-[#071936]'
+                    <button
+                      type="button"
+                      onClick={() => setSelectedInboundId(trip.id)}
+                      className="flex-1 min-w-0 text-left pl-5 pr-2 py-3.5 flex items-center justify-between gap-3 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`font-mono text-sm font-bold ${
+                              isSelected ? 'text-white' : 'text-[#071936]'
+                            }`}
+                          >
+                            {trip.tmNumber}
+                          </span>
+                          <span className={isSelected ? 'text-blue-300/60' : 'text-slate-300'}>·</span>
+                          <span
+                            className={`font-mono text-xs font-semibold tabular-nums ${
+                              isSelected ? 'text-sky-300' : 'text-slate-700'
+                            }`}
+                          >
+                            {trip.quantityM3.toFixed(1)} m³
+                          </span>
+                        </div>
+                        <div
+                          className={`text-xs mt-0.5 truncate ${
+                            isSelected ? 'text-blue-200/75' : 'text-slate-500'
                           }`}
                         >
-                          {trip.tmNumber}
-                        </span>
-                        <span className={isSelected ? 'text-blue-300/60' : 'text-slate-300'}>·</span>
-                        <span
-                          className={`font-mono text-xs font-semibold tabular-nums ${
-                            isSelected ? 'text-sky-300' : 'text-slate-700'
-                          }`}
-                        >
-                          {trip.quantityM3.toFixed(1)} m³
-                        </span>
+                          <span className="font-mono">{trip.tripCode}</span> · {trip.plantId}{' '}
+                          {trip.plantName}
+                        </div>
                       </div>
-                      <div
-                        className={`text-xs mt-0.5 truncate ${
-                          isSelected ? 'text-blue-200/75' : 'text-slate-500'
-                        }`}
-                      >
-                        <span className="font-mono">{trip.tripCode}</span> · {trip.plantId}{' '}
-                        {trip.plantName}
-                      </div>
-                    </div>
 
-                    <div className="text-right shrink-0">
-                      <div
-                        className={`font-mono text-xs font-bold tabular-nums ${
-                          isOverdue
-                            ? isSelected
-                              ? 'text-rose-300'
-                              : 'text-[#bd3861]'
-                            : isSelected
-                              ? 'text-white'
-                              : 'text-[#071936]'
+                      <div className="text-right shrink-0">
+                        <div
+                          className={`font-mono text-xs font-bold tabular-nums ${
+                            isOverdue
+                              ? isSelected
+                                ? 'text-rose-300'
+                                : 'text-[#bd3861]'
+                              : isSelected
+                                ? 'text-white'
+                                : 'text-[#071936]'
+                          }`}
+                        >
+                          {formatDuration(elapsedMs)}
+                        </div>
+                        <div
+                          className={`text-[11px] ${
+                            isOverdue
+                              ? isSelected
+                                ? 'text-rose-300 font-semibold'
+                                : 'text-[#bd3861] font-semibold'
+                              : isSelected
+                                ? 'text-blue-200/75'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          {isOverdue ? 'OVERDUE' : 'In transit'}
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center pr-3 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteTrip(trip)}
+                        disabled={busyAction === `delete-${trip.id}`}
+                        title={`Delete ${trip.tmNumber} (${trip.tripCode})`}
+                        aria-label={`Delete entry ${trip.tmNumber} (${trip.tripCode})`}
+                        className={`min-h-[34px] min-w-[34px] flex items-center justify-center rounded-md transition-colors disabled:opacity-45 cursor-pointer ${
+                          isSelected
+                            ? 'text-blue-200/75 hover:text-rose-300 hover:bg-white/10'
+                            : 'text-slate-400 hover:text-[#bd3861] hover:bg-rose-50'
                         }`}
                       >
-                        {formatDuration(elapsedMs)}
-                      </div>
-                      <div
-                        className={`text-[11px] ${
-                          isOverdue
-                            ? isSelected
-                              ? 'text-rose-300 font-semibold'
-                              : 'text-[#bd3861] font-semibold'
-                            : isSelected
-                              ? 'text-blue-200/75'
-                              : 'text-slate-500'
-                        }`}
-                      >
-                        {isOverdue ? 'OVERDUE' : 'In transit'}
-                      </div>
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
-                  </button>
+                  </div>
                 );
               })
             )}
@@ -481,40 +548,57 @@ export function ReceiverView({
                   const isSelected = selectedArrivedTrip?.id === trip.id;
 
                   return (
-                    <button
+                    <div
                       key={trip.id}
-                      type="button"
-                      onClick={() => setSelectedArrivedId(trip.id)}
-                      className={`w-full text-left px-5 py-4 transition-colors duration-150 flex items-center justify-between gap-3 cursor-pointer ${
+                      className={`flex items-stretch transition-colors duration-150 ${
                         isSelected ? 'bg-[#75479c]/10' : 'hover:bg-[#f7faff]'
                       }`}
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-sm font-bold text-[#071936]">
-                            {trip.tmNumber}
-                          </span>
-                          <span className="text-slate-300">·</span>
-                          <span className="font-mono text-xs font-bold text-[#071936] tabular-nums">
-                            {trip.quantityM3.toFixed(1)} m³
-                          </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedArrivedId(trip.id)}
+                        className="flex-1 min-w-0 text-left pl-5 pr-2 py-4 flex items-center justify-between gap-3 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-sm font-bold text-[#071936]">
+                              {trip.tmNumber}
+                            </span>
+                            <span className="text-slate-300">·</span>
+                            <span className="font-mono text-xs font-bold text-[#071936] tabular-nums">
+                              {trip.quantityM3.toFixed(1)} m³
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-500 mt-0.5">
+                            <span className="font-mono">{trip.tripCode}</span> · {trip.plantId} ·
+                            Arrived{' '}
+                            <span className="font-mono tabular-nums">
+                              {formatShortTime(trip.arrivedAt ? new Date(trip.arrivedAt) : null)}
+                            </span>
+                          </div>
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5">
-                          <span className="font-mono">{trip.tripCode}</span> · {trip.plantId} ·
-                          Arrived{' '}
-                          <span className="font-mono tabular-nums">
-                            {formatShortTime(trip.arrivedAt ? new Date(trip.arrivedAt) : null)}
-                          </span>
-                        </div>
-                      </div>
 
-                      <div className="text-right shrink-0">
-                        <div className="font-mono text-sm font-bold text-[#75479c] tabular-nums">
-                          {formatDuration(onSiteMs)}
+                        <div className="text-right shrink-0">
+                          <div className="font-mono text-sm font-bold text-[#75479c] tabular-nums">
+                            {formatDuration(onSiteMs)}
+                          </div>
+                          <div className="text-[11px] text-slate-500">Bay stopwatch</div>
                         </div>
-                        <div className="text-[11px] text-slate-500">Bay stopwatch</div>
+                      </button>
+
+                      <div className="flex items-center pr-3 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteTrip(trip)}
+                          disabled={busyAction === `delete-${trip.id}`}
+                          title={`Delete ${trip.tmNumber} (${trip.tripCode})`}
+                          aria-label={`Delete entry ${trip.tmNumber} (${trip.tripCode})`}
+                          className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-md text-slate-400 hover:text-[#bd3861] hover:bg-rose-50 transition-colors disabled:opacity-45 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -565,16 +649,28 @@ export function ReceiverView({
                 {completedAtPoint.slice(0, 4).map((trip) => (
                   <div
                     key={trip.id}
-                    className="flex items-center justify-between text-xs text-slate-600"
+                    className="flex items-center justify-between gap-2 text-xs text-slate-600"
                   >
-                    <div>
+                    <div className="min-w-0 truncate">
                       <span className="font-mono font-bold text-[#071936]">{trip.tmNumber}</span> ·{' '}
                       <span className="font-mono">{trip.plantId}</span> ·{' '}
                       <span className="font-mono tabular-nums">{trip.quantityM3.toFixed(1)} m³</span>
                     </div>
-                    <span className="font-mono font-medium text-emerald-700 tabular-nums">
-                      Closed {formatShortTime(trip.completedAt ? new Date(trip.completedAt) : null)}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono font-medium text-emerald-700 tabular-nums">
+                        Closed {formatShortTime(trip.completedAt ? new Date(trip.completedAt) : null)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteTrip(trip)}
+                        disabled={busyAction === `delete-${trip.id}`}
+                        title={`Delete ${trip.tmNumber} (${trip.tripCode})`}
+                        aria-label={`Delete entry ${trip.tmNumber} (${trip.tripCode})`}
+                        className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md text-slate-400 hover:text-[#bd3861] hover:bg-rose-50 transition-colors disabled:opacity-45 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

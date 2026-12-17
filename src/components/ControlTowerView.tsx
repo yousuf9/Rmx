@@ -8,6 +8,7 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Trash2,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -18,13 +19,15 @@ import {
   UNLOADING_POINTS,
 } from '../constants/stations';
 import {
+  deleteTrip,
   fetchDriverContact,
+  fetchInitialState,
   resetShiftData,
   seedDemoShift,
   setClientShiftPin,
   updateProjectConfig,
 } from '../lib/api';
-import type { ProjectConfig, TripRecord } from '../types/domain';
+import type { LiveAppState, ProjectConfig, TripRecord } from '../types/domain';
 import { LiveOdometer, WallboardOverlay, WallboardTriggerButton } from './LiveOdometer';
 import { LiveTransitFlowGraphic } from './LiveTransitFlowGraphic';
 
@@ -35,6 +38,7 @@ interface ControlTowerViewProps {
   streamConnected: boolean;
   onNavigateTab: (tab: 'dispatch' | 'receive') => void;
   onRequirePin: () => void;
+  onSyncState: (state: LiveAppState) => void;
 }
 
 type StatusFilter = 'ACTIVE' | 'IN_TRANSIT' | 'OVERDUE' | 'ARRIVED' | 'COMPLETED' | 'ALL';
@@ -52,6 +56,7 @@ export function ControlTowerView({
   streamConnected,
   onNavigateTab,
   onRequirePin,
+  onSyncState,
 }: ControlTowerViewProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ACTIVE');
@@ -63,6 +68,7 @@ export function ControlTowerView({
   const [seeding, setSeeding] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [deletingTripId, setDeletingTripId] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const [contactCache, setContactCache] = useState<Record<string, string | null>>({});
@@ -254,7 +260,8 @@ export function ControlTowerView({
     setSeeding(true);
     setBannerError(null);
     try {
-      await seedDemoShift();
+      const nextState = await seedDemoShift();
+      onSyncState(nextState);
     } catch (err) {
       const e = err as Error & { code?: string };
       if (e.code === 'PIN_REQUIRED') {
@@ -271,7 +278,8 @@ export function ControlTowerView({
     setResetting(true);
     setBannerError(null);
     try {
-      await resetShiftData();
+      const nextState = await resetShiftData();
+      onSyncState(nextState);
       setConfirmReset(false);
     } catch (err) {
       const e = err as Error & { code?: string };
@@ -282,6 +290,29 @@ export function ControlTowerView({
       }
     } finally {
       setResetting(false);
+    }
+  };
+
+  const handleDeleteTrip = async (trip: TripRecord) => {
+    setDeletingTripId(trip.id);
+    setBannerError(null);
+    try {
+      const result = await deleteTrip(trip.id);
+      if (result.state) {
+        onSyncState(result.state);
+      } else {
+        const fresh = await fetchInitialState().catch(() => null);
+        if (fresh) onSyncState(fresh);
+      }
+    } catch (err) {
+      const e = err as Error & { code?: string };
+      if (e.code === 'PIN_REQUIRED') {
+        onRequirePin();
+      } else {
+        setBannerError(e.message || 'Unable to delete trip entry.');
+      }
+    } finally {
+      setDeletingTripId(null);
     }
   };
 
@@ -308,7 +339,10 @@ export function ControlTowerView({
         payload.shiftPin = draftPin.trim();
       }
 
-      await updateProjectConfig(payload);
+      const result = await updateProjectConfig(payload);
+      if (result.state) {
+        onSyncState(result.state);
+      }
       if (clearPin) {
         setClientShiftPin('');
         window.localStorage.removeItem('mixflow_shift_pin');
@@ -815,7 +849,8 @@ export function ControlTowerView({
                   <th className="py-3 px-4 whitespace-nowrap">Dispatched</th>
                   <th className="py-3 px-4 whitespace-nowrap">Elapsed / SLA Runway</th>
                   <th className="py-3 px-4 whitespace-nowrap">Unloading Point</th>
-                  <th className="py-3 px-5 whitespace-nowrap">Driver / Mix Note</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Driver / Mix Note</th>
+                  <th className="py-3 px-5 text-right whitespace-nowrap">Delete</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#eaf0f8] text-[13.5px]">
@@ -948,7 +983,7 @@ export function ControlTowerView({
                         )}
                       </td>
 
-                      <td className="py-3.5 px-5">
+                      <td className="py-3.5 px-4">
                         <div className="space-y-1 max-w-[210px]">
                           {trip.hasDriverContact && (
                             <div>
@@ -981,6 +1016,22 @@ export function ControlTowerView({
                             )
                           )}
                         </div>
+                      </td>
+
+                      <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteTrip(trip)}
+                          disabled={deletingTripId === trip.id}
+                          title={`Delete ${trip.tmNumber} (${trip.tripCode})`}
+                          aria-label={`Delete entry ${trip.tmNumber} (${trip.tripCode})`}
+                          className="min-h-[34px] min-w-[34px] px-2.5 py-1 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-500 hover:text-[#bd3861] hover:bg-rose-50 rounded-md transition-colors disabled:opacity-45 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">
+                            {deletingTripId === trip.id ? 'Deleting...' : 'Delete'}
+                          </span>
+                        </button>
                       </td>
                     </tr>
                   );

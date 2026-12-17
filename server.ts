@@ -1,15 +1,33 @@
 import express from 'express';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
-const DATA_DIR = path.resolve(__dirname, '.data');
-const DATA_FILE = path.join(DATA_DIR, 'mixflow-store.json');
+const PORT = Number(process.env.PORT) || 3000;
+const PRIMARY_DATA_DIR = path.resolve(__dirname, '.data');
+const FALLBACK_DATA_DIR = path.join(os.tmpdir(), 'mixflow-data');
+
+function resolveDataFile(): string {
+  for (const dir of [PRIMARY_DATA_DIR, FALLBACK_DATA_DIR]) {
+    try {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.accessSync(dir, fs.constants.W_OK);
+      return path.join(dir, 'mixflow-store.json');
+    } catch {
+      // Try next writable directory
+    }
+  }
+  return path.join(PRIMARY_DATA_DIR, 'mixflow-store.json');
+}
+
+const DATA_FILE = resolveDataFile();
+const DATA_DIR = path.dirname(DATA_FILE);
 
 interface RmxPlant {
   id: string;
@@ -206,12 +224,18 @@ function checkPin(req: express.Request, res: express.Response): boolean {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '256kb' }));
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
 
   // Live SSE stream
   app.get('/api/events', (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Cache-Control', 'no-cache, no-store, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
     sseClients.add(res);
@@ -224,7 +248,7 @@ async function startServer() {
         clearInterval(keepAlive);
         sseClients.delete(res);
       }
-    }, 25000);
+    }, 20000);
 
     req.on('close', () => {
       clearInterval(keepAlive);
@@ -295,7 +319,8 @@ async function startServer() {
     };
     saveStore();
     broadcastState();
-    res.json({ config: getPublicState().config });
+    const state = getPublicState();
+    res.json({ config: state.config, state });
   });
 
   // Dispatch Transit Mixer (atomic lock check + Trip ID + server timestamp)
@@ -311,12 +336,12 @@ async function startServer() {
     const driverMobile = String(req.body?.driverMobile || '').trim();
     const notes = String(req.body?.notes || '').trim().slice(0, 200);
 
-    if (tmId.length < 3 || tmId.length > 24) {
-      res.status(400).json({ error: 'Enter a valid TM registration number (3–24 characters).' });
+    if (tmId.length < 2 || tmId.length > 24) {
+      res.status(400).json({ error: 'Enter a valid TM registration number (2–24 characters).' });
       return;
     }
-    if (!Number.isFinite(quantityM3) || quantityM3 <= 0 || quantityM3 > 15) {
-      res.status(400).json({ error: 'Quantity must be between 0.5 and 15.0 m³.' });
+    if (!Number.isFinite(quantityM3) || quantityM3 < 0.1 || quantityM3 > 15) {
+      res.status(400).json({ error: 'Quantity must be between 0.1 and 15.0 m³.' });
       return;
     }
     const plant = RMX_PLANTS.find((p) => p.id === plantId);
@@ -324,8 +349,8 @@ async function startServer() {
       res.status(400).json({ error: 'Selected RMX plant is invalid.' });
       return;
     }
-    if (driverMobile.length > 0 && (driverMobile.length < 6 || driverMobile.length > 24 || !/^[0-9+\-\s()]+$/.test(driverMobile))) {
-      res.status(400).json({ error: 'Driver mobile number must be 6–24 digits.' });
+    if (driverMobile.length > 0 && (driverMobile.length < 5 || driverMobile.length > 24 || !/^[0-9+\-\s()]+$/.test(driverMobile))) {
+      res.status(400).json({ error: 'Driver mobile number must be 5–24 digits.' });
       return;
     }
 
@@ -381,7 +406,7 @@ async function startServer() {
 
     saveStore();
     broadcastState();
-    res.status(201).json({ trip });
+    res.status(201).json({ trip, state: getPublicState() });
   });
 
   // Acknowledge Arrival at Unloading Point
@@ -424,7 +449,7 @@ async function startServer() {
 
     saveStore();
     broadcastState();
-    res.json({ trip });
+    res.json({ trip, state: getPublicState() });
   });
 
   // Complete Unloading (closes trip & releases mixer for dispatch from any plant)
@@ -457,7 +482,53 @@ async function startServer() {
 
     saveStore();
     broadcastState();
-    res.json({ trip });
+    res.json({ trip, state: getPublicState() });
+  });
+
+  // Delete any trip entry and recompute mixer lock/totals from remaining trips
+  app.delete('/api/trips/:tripId', (req, res) => {
+    if (!checkPin(req, res)) return;
+    const tripId = String(req.params.tripId || '');
+    const trip = store.trips[tripId];
+    if (!trip) {
+      res.status(404).json({ error: 'Trip entry not found.' });
+      return;
+    }
+
+    const { tmId } = trip;
+    delete store.trips[tripId];
+    delete store.driverContacts[tripId];
+
+    const remainingForMixer = Object.values(store.trips)
+      .filter((t) => t.tmId === tmId)
+      .sort((a, b) => Date.parse(b.dispatchedAt) - Date.parse(a.dispatchedAt));
+
+    if (remainingForMixer.length === 0) {
+      delete store.mixers[tmId];
+    } else {
+      const activeTrip = remainingForMixer.find((t) => t.status !== 'COMPLETED') ?? null;
+      const completedTrips = remainingForMixer.filter((t) => t.status === 'COMPLETED');
+      const latestTrip = remainingForMixer[0];
+      const latestWithPoint = remainingForMixer.find((t) => Boolean(t.unloadingPointId));
+
+      store.mixers[tmId] = {
+        tmId,
+        tmNumber: latestTrip.tmNumber,
+        status: activeTrip ? (activeTrip.status as MixerStatus) : 'AVAILABLE',
+        activeTripId: activeTrip ? activeTrip.id : '',
+        lastPlantId: latestTrip.plantId,
+        lastPointId: latestWithPoint ? latestWithPoint.unloadingPointId : '',
+        totalTrips: completedTrips.length,
+        totalVolumeM3: Number(
+          completedTrips.reduce((sum, t) => sum + t.quantityM3, 0).toFixed(2),
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    saveStore();
+    broadcastState();
+    res.json({ deletedTripId: tripId, state: getPublicState() });
   });
 
   // On-demand driver mobile lookup
@@ -621,9 +692,14 @@ async function startServer() {
     res.json(getPublicState());
   });
 
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
   // Mount Vite middleware in development or static dist/ in production
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

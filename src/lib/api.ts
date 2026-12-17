@@ -19,7 +19,11 @@ async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T>
     headers.set('x-shift-pin', activeShiftPin);
   }
 
-  const response = await fetch(url, { ...options, headers });
+  const response = await fetch(url, {
+    cache: 'no-store',
+    ...options,
+    headers,
+  });
   const data = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
 
   if (!response.ok) {
@@ -83,20 +87,21 @@ export interface DispatchPayload {
   notes: string;
 }
 
-export async function dispatchTransitMixer(payload: DispatchPayload): Promise<TripRecord> {
-  const res = await apiRequest<{ trip: TripRecord }>('/api/trips/dispatch', {
+export async function dispatchTransitMixer(
+  payload: DispatchPayload,
+): Promise<{ trip: TripRecord; state?: LiveAppState }> {
+  return apiRequest<{ trip: TripRecord; state?: LiveAppState }>('/api/trips/dispatch', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
-  return res.trip;
 }
 
 export async function acknowledgeArrival(params: {
   tripId: string;
   pointId: string;
   receiverName: string;
-}): Promise<TripRecord> {
-  const res = await apiRequest<{ trip: TripRecord }>(
+}): Promise<{ trip: TripRecord; state?: LiveAppState }> {
+  return apiRequest<{ trip: TripRecord; state?: LiveAppState }>(
     `/api/trips/${encodeURIComponent(params.tripId)}/arrive`,
     {
       method: 'POST',
@@ -106,17 +111,28 @@ export async function acknowledgeArrival(params: {
       }),
     },
   );
-  return res.trip;
 }
 
-export async function completeUnloading(tripId: string): Promise<TripRecord> {
-  const res = await apiRequest<{ trip: TripRecord }>(
+export async function completeUnloading(
+  tripId: string,
+): Promise<{ trip: TripRecord; state?: LiveAppState }> {
+  return apiRequest<{ trip: TripRecord; state?: LiveAppState }>(
     `/api/trips/${encodeURIComponent(tripId)}/complete`,
     {
       method: 'POST',
     },
   );
-  return res.trip;
+}
+
+export async function deleteTrip(
+  tripId: string,
+): Promise<{ deletedTripId: string; state?: LiveAppState }> {
+  return apiRequest<{ deletedTripId: string; state?: LiveAppState }>(
+    `/api/trips/${encodeURIComponent(tripId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
 }
 
 export async function fetchDriverContact(tripId: string): Promise<string | null> {
@@ -132,12 +148,11 @@ export async function updateProjectConfig(params: {
   warningMinutes: number;
   overdueMinutes: number;
   shiftPin?: string;
-}): Promise<ProjectConfig> {
-  const res = await apiRequest<{ config: ProjectConfig }>('/api/config', {
+}): Promise<{ config: ProjectConfig; state?: LiveAppState }> {
+  return apiRequest<{ config: ProjectConfig; state?: LiveAppState }>('/api/config', {
     method: 'PUT',
     body: JSON.stringify(params),
   });
-  return res.config;
 }
 
 export async function seedDemoShift(): Promise<LiveAppState> {

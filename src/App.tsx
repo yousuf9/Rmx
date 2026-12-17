@@ -19,6 +19,7 @@ import {
 } from './lib/api';
 import type {
   ActiveTab,
+  LiveAppState,
   MixerRecord,
   ProjectConfig,
   TripRecord,
@@ -135,41 +136,77 @@ function MixFlowWorkspace() {
     window.localStorage.setItem('mixflow_operator', operatorName);
   }, [operatorName]);
 
+  const applyLiveState = (next: LiveAppState) => {
+    setConfig(next.config);
+    setTrips(next.trips);
+    setMixers(next.mixers);
+    setLoading(false);
+  };
+
   useEffect(() => {
     let active = true;
 
-    void (async () => {
+    const refreshSnapshot = async () => {
       try {
-        const initial = await fetchInitialState();
+        const snapshot = await fetchInitialState();
         if (active) {
-          setConfig(initial.config);
-          setTrips(initial.trips);
-          setMixers(initial.mixers);
-          setLoading(false);
+          applyLiveState(snapshot);
         }
       } catch {
         if (active) setLoading(false);
       }
-    })();
+    };
+
+    void refreshSnapshot();
 
     const unsubscribe = subscribeLiveState(
       (next) => {
         if (!active) return;
-        setConfig(next.config);
-        setTrips(next.trips);
-        setMixers(next.mixers);
-        setLoading(false);
+        applyLiveState(next);
       },
       (connected) => {
         if (active) setStreamConnected(connected);
       },
     );
 
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshSnapshot();
+      }
+    };
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+
+    const pollIntervalMs = streamConnected ? 10_000 : 3_000;
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshSnapshot();
+      }
+    }, pollIntervalMs);
+
     return () => {
       active = false;
       unsubscribe();
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.clearInterval(pollTimer);
     };
-  }, []);
+  }, [streamConnected]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const snapshot = await fetchInitialState();
+        if (active) applyLiveState(snapshot);
+      } catch {
+        // ignore transient refresh failure
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [activeTab]);
 
   const activeCount = trips.filter((t) => t.status !== 'COMPLETED').length;
   const inTransitCount = trips.filter((t) => t.status === 'IN_TRANSIT').length;
@@ -358,6 +395,15 @@ function MixFlowWorkspace() {
                 Open Site Receipt
               </motion.button>
             )}
+
+            <div className="h-10 w-12 sm:h-11 sm:w-14 bg-[#f5f5f5] border border-[#dce4f0] rounded-md overflow-hidden flex items-center justify-center shrink-0">
+              <img
+                src="/assets/aistudio/images_ea3c5bd5.jpg"
+                alt="Adani Cement logo"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain"
+              />
+            </div>
           </div>
         </header>
 
@@ -378,6 +424,7 @@ function MixFlowWorkspace() {
                   streamConnected={streamConnected}
                   onNavigateTab={(tab) => setActiveTab(tab)}
                   onRequirePin={() => setShowPinModal(true)}
+                  onSyncState={applyLiveState}
                 />
               )}
 
@@ -391,6 +438,7 @@ function MixFlowWorkspace() {
                   trips={trips}
                   mixers={mixers}
                   onRequirePin={() => setShowPinModal(true)}
+                  onSyncState={applyLiveState}
                 />
               )}
 
@@ -404,6 +452,7 @@ function MixFlowWorkspace() {
                   trips={trips}
                   config={config}
                   onRequirePin={() => setShowPinModal(true)}
+                  onSyncState={applyLiveState}
                 />
               )}
 

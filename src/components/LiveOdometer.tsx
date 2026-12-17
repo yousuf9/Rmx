@@ -242,6 +242,15 @@ export function WallboardOverlay({
               <Minimize2 className="w-3.5 h-3.5" />
               <span>Exit Wallboard</span>
             </button>
+
+            <div className="h-10 w-12 sm:h-11 sm:w-14 bg-[#f5f5f5] border border-white/20 rounded-md overflow-hidden flex items-center justify-center shrink-0">
+              <img
+                src="/assets/aistudio/images_ea3c5bd5.jpg"
+                alt="Adani Cement logo"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain"
+              />
+            </div>
           </div>
         </header>
 

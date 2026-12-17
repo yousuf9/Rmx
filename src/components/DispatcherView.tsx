@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertCircle, Check, CheckCircle2, Copy, Factory, Minus, Plus, Send } from 'lucide-react';
+import { AlertCircle, Check, CheckCircle2, Copy, Factory, Minus, Plus, Send, Trash2 } from 'lucide-react';
 import {
   formatShortTime,
   getPlantById,
@@ -8,8 +8,8 @@ import {
   PRESET_QUANTITIES,
   RMX_PLANTS,
 } from '../constants/stations';
-import { dispatchTransitMixer } from '../lib/api';
-import type { MixerRecord, TripRecord } from '../types/domain';
+import { deleteTrip, dispatchTransitMixer, fetchInitialState } from '../lib/api';
+import type { LiveAppState, MixerRecord, TripRecord } from '../types/domain';
 
 interface DispatcherViewProps {
   selectedPlantId: string;
@@ -20,6 +20,7 @@ interface DispatcherViewProps {
   trips: TripRecord[];
   mixers: MixerRecord[];
   onRequirePin: () => void;
+  onSyncState: (state: LiveAppState) => void;
 }
 
 export function DispatcherView({
@@ -31,6 +32,7 @@ export function DispatcherView({
   trips,
   mixers,
   onRequirePin,
+  onSyncState,
 }: DispatcherViewProps) {
   const [tmNumber, setTmNumber] = useState('');
   const [quantity, setQuantity] = useState('7.5');
@@ -38,6 +40,7 @@ export function DispatcherView({
   const [notes, setNotes] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
+  const [deletingTripId, setDeletingTripId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastReceipt, setLastReceipt] = useState<TripRecord | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -98,18 +101,35 @@ export function DispatcherView({
     e.preventDefault();
     if (isMixerLocked) return;
 
+    if (normalizedInputTm.length < 2) {
+      setError('Enter a valid TM registration number (at least 2 characters, e.g. TM-01-4021).');
+      return;
+    }
+
+    const parsedQty = Number(quantity);
+    if (!Number.isFinite(parsedQty) || parsedQty < 0.1 || parsedQty > 15) {
+      setError('Enter a concrete volume between 0.1 and 15.0 m³.');
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
     try {
-      const trip = await dispatchTransitMixer({
+      const result = await dispatchTransitMixer({
         tmNumber,
-        quantityM3: Number(quantity),
+        quantityM3: parsedQty,
         plantId: activePlant.id,
         dispatcherName: operatorName || `${activePlant.id} Operator`,
         driverMobile,
         notes,
       });
-      setLastReceipt(trip);
+      if (result.state) {
+        onSyncState(result.state);
+      } else {
+        const fresh = await fetchInitialState().catch(() => null);
+        if (fresh) onSyncState(fresh);
+      }
+      setLastReceipt(result.trip);
       setTmNumber('');
       setDriverMobile('');
       setNotes('');
@@ -122,6 +142,32 @@ export function DispatcherView({
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleDeleteTrip = async (trip: TripRecord) => {
+    setDeletingTripId(trip.id);
+    setError(null);
+    try {
+      const result = await deleteTrip(trip.id);
+      if (result.state) {
+        onSyncState(result.state);
+      } else {
+        const fresh = await fetchInitialState().catch(() => null);
+        if (fresh) onSyncState(fresh);
+      }
+      if (lastReceipt?.id === trip.id) {
+        setLastReceipt(null);
+      }
+    } catch (err) {
+      const e2 = err as Error & { code?: string };
+      if (e2.code === 'PIN_REQUIRED') {
+        onRequirePin();
+      } else {
+        setError(e2.message || 'Unable to delete trip entry.');
+      }
+    } finally {
+      setDeletingTripId(null);
     }
   };
 
@@ -399,8 +445,8 @@ export function DispatcherView({
                   <input
                     id="quantity-m3"
                     type="number"
-                    step="0.5"
-                    min="0.5"
+                    step="any"
+                    min="0.1"
                     max="15"
                     required
                     value={quantity}
@@ -464,7 +510,7 @@ export function DispatcherView({
             <motion.button
               type="submit"
               whileTap={{ scale: 0.985 }}
-              disabled={submitting || isMixerLocked || !normalizedInputTm}
+              disabled={submitting || isMixerLocked}
               className="w-full min-h-[56px] px-6 py-3.5 bg-adani-spectrum hover:brightness-110 text-white text-base font-display font-bold tracking-[0.02em] rounded-md disabled:opacity-45 disabled:cursor-not-allowed transition-all duration-150 flex items-center justify-center gap-2.5 cursor-pointer shadow-sm"
             >
               <Send className="w-4 h-4" />
@@ -525,27 +571,39 @@ export function DispatcherView({
                   </div>
                 </div>
 
-                <div className="text-right shrink-0">
-                  <div
-                    className={`text-xs font-semibold ${
-                      trip.status === 'IN_TRANSIT'
-                        ? 'text-[#0b74b0]'
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="text-right">
+                    <div
+                      className={`text-xs font-semibold ${
+                        trip.status === 'IN_TRANSIT'
+                          ? 'text-[#0b74b0]'
+                          : trip.status === 'ARRIVED'
+                            ? 'text-[#75479c]'
+                            : 'text-emerald-700'
+                      }`}
+                    >
+                      {trip.status === 'IN_TRANSIT'
+                        ? 'In Transit'
                         : trip.status === 'ARRIVED'
-                          ? 'text-[#75479c]'
-                          : 'text-emerald-700'
-                    }`}
-                  >
-                    {trip.status === 'IN_TRANSIT'
-                      ? 'In Transit'
-                      : trip.status === 'ARRIVED'
-                        ? `At ${trip.unloadingPointId}`
-                        : 'Completed'}
-                  </div>
-                  {trip.unloadingPointName && (
-                    <div className="text-[11px] text-slate-500 truncate max-w-[130px]">
-                      {trip.unloadingPointName}
+                          ? `At ${trip.unloadingPointId}`
+                          : 'Completed'}
                     </div>
-                  )}
+                    {trip.unloadingPointName && (
+                      <div className="text-[11px] text-slate-500 truncate max-w-[130px]">
+                        {trip.unloadingPointName}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteTrip(trip)}
+                    disabled={deletingTripId === trip.id}
+                    title={`Delete ${trip.tmNumber} (${trip.tripCode})`}
+                    aria-label={`Delete entry ${trip.tmNumber} (${trip.tripCode})`}
+                    className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-md text-slate-400 hover:text-[#bd3861] hover:bg-rose-50 transition-colors disabled:opacity-45 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             ))}
