@@ -210,6 +210,14 @@ export function WallboardOverlay({
         {/* Top Wallboard Bar */}
         <header className="relative z-10 px-6 sm:px-10 h-16 border-b border-white/10 flex items-center justify-between gap-6 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-12 bg-[#f5f5f5] border border-white/20 rounded-md overflow-hidden flex items-center justify-center shrink-0">
+              <img
+                src="/assets/aistudio/images_ea3c5bd5.jpg"
+                alt="Adani Cement logo"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain"
+              />
+            </div>
             <span className="font-display text-sm font-bold tracking-wide text-[#38bdf8] whitespace-nowrap">
               ADANI CEMENT
             </span>

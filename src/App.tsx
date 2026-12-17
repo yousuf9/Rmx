@@ -43,37 +43,6 @@ const NAV_ITEMS: Array<{ id: ActiveTab; label: string; shortLabel: string; icon:
   { id: 'fleet', label: 'Fleet & Links', shortLabel: 'Fleet', icon: Truck },
 ];
 
-function AdaniCementEmblem({ className = 'w-7 h-7' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 32 32"
-      fill="none"
-      aria-hidden="true"
-      className={className}
-    >
-      <defs>
-        <linearGradient id="adaniEmblemBg" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#0B74B0" />
-          <stop offset="52%" stopColor="#75479C" />
-          <stop offset="100%" stopColor="#BD3861" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="7" fill="url(#adaniEmblemBg)" />
-      {/* Precision geometric concrete flow chevrons */}
-      <path
-        d="M7.5 22.5L13.5 9.5H17.2L11.2 22.5H7.5Z"
-        fill="#FFFFFF"
-      />
-      <path
-        d="M14.8 22.5L20.8 9.5H24.5L18.5 22.5H14.8Z"
-        fill="#FFFFFF"
-        fillOpacity="0.72"
-      />
-      <circle cx="22.8" cy="20.6" r="2" fill="#FFFFFF" />
-    </svg>
-  );
-}
-
 function MixFlowWorkspace() {
   const urlStation = parseUrlStation();
 
@@ -186,8 +155,15 @@ function MixFlowWorkspace() {
         {/* Signature Adani Tricolor Spectrum Bar */}
         <div className="h-[3px] w-full bg-adani-spectrum shrink-0" aria-hidden="true" />
 
-        <div className="h-16 px-5 border-b border-white/10 flex items-center gap-3">
-          <AdaniCementEmblem className="w-7 h-7 shrink-0" />
+        <div className="h-16 px-4 border-b border-white/10 flex items-center gap-3">
+          <div className="h-10 w-12 bg-[#f5f5f5] border border-white/15 rounded-md overflow-hidden flex items-center justify-center shrink-0">
+            <img
+              src="/assets/aistudio/images_ea3c5bd5.jpg"
+              alt="Adani Cement logo"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-contain"
+            />
+          </div>
           <span className="font-display text-[17px] font-bold tracking-[-0.02em] text-white whitespace-nowrap">
             Adani Cement
           </span>
@@ -265,7 +241,14 @@ function MixFlowWorkspace() {
         <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white/95 backdrop-blur-sm border-b border-[#dce4f0] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
           <div className="flex items-center gap-2.5 text-sm min-w-0">
             <span className="lg:hidden flex items-center gap-2 shrink-0">
-              <AdaniCementEmblem className="w-6 h-6" />
+              <div className="h-9 w-11 bg-[#f5f5f5] border border-[#dce4f0] rounded-md overflow-hidden flex items-center justify-center shrink-0">
+                <img
+                  src="/assets/aistudio/images_ea3c5bd5.jpg"
+                  alt="Adani Cement logo"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain"
+                />
+              </div>
               <span className="font-display font-bold tracking-[-0.02em] text-[#071936] whitespace-nowrap">
                 Adani Cement
               </span>
