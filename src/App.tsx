@@ -5,6 +5,7 @@ import { ControlTowerView } from './components/ControlTowerView';
 import { DispatcherView } from './components/DispatcherView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FleetAndTeamView } from './components/FleetAndTeamView';
+import { LiveOdometer } from './components/LiveOdometer';
 import { ReceiverView } from './components/ReceiverView';
 import {
   DEFAULT_CAMPAIGN_CONFIG,
@@ -127,6 +128,10 @@ function MixFlowWorkspace() {
   const activeCount = trips.filter((t) => t.status !== 'COMPLETED').length;
   const inTransitCount = trips.filter((t) => t.status === 'IN_TRANSIT').length;
   const arrivedCount = trips.filter((t) => t.status === 'ARRIVED').length;
+  const actualPlacedM3 = trips
+    .filter((t) => t.status === 'COMPLETED')
+    .reduce((sum, t) => sum + t.quantityM3, 0);
+  const liveDispatchedM3 = trips.reduce((sum, t) => sum + t.quantityM3, 0);
 
   const handleOpenStation = (stationId: string) => {
     if (getPlantById(stationId)) {
@@ -225,6 +230,20 @@ function MixFlowWorkspace() {
         </nav>
 
         <div className="p-4 border-t border-white/10 space-y-3 bg-[#06152e]">
+          <div className="grid grid-cols-2 gap-2 pb-2.5 border-b border-white/10">
+            <div>
+              <div className="text-[10.5px] text-emerald-300/80 font-medium">Actual Placed</div>
+              <div className="font-mono text-sm font-bold text-white tabular-nums">
+                {actualPlacedM3.toFixed(1)} m³
+              </div>
+            </div>
+            <div>
+              <div className="text-[10.5px] text-sky-300/80 font-medium">Live Dispatched</div>
+              <div className="font-mono text-sm font-bold text-sky-300 tabular-nums">
+                {liveDispatchedM3.toFixed(1)} m³
+              </div>
+            </div>
+          </div>
           <div className="space-y-1">
             <div className="text-[11px] text-blue-300/60 font-medium">Active Station Context</div>
             <div className="text-xs font-semibold text-white truncate">{stationContextText}</div>
@@ -238,7 +257,7 @@ function MixFlowWorkspace() {
       {/* Main Workspace Frame */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Crisp Single-Row Executive Top Bar */}
-        <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white/95 backdrop-blur-sm border-b border-[#dce4f0] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+        <header className="sticky top-0 z-30 h-14 lg:h-16 bg-white/95 backdrop-blur-sm border-b border-[#dce4f0] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 text-sm min-w-0">
             <span className="lg:hidden flex items-center gap-2 shrink-0">
               <div className="h-9 w-11 bg-[#f5f5f5] border border-[#dce4f0] rounded-md overflow-hidden flex items-center justify-center shrink-0">
@@ -256,10 +275,10 @@ function MixFlowWorkspace() {
             <span className="text-slate-300 lg:hidden" aria-hidden="true">
               /
             </span>
-            <span className="text-slate-500 hidden lg:inline whitespace-nowrap text-[13px]">
+            <span className="text-slate-500 hidden xl:inline whitespace-nowrap text-[13px]">
               MixFlow RMX Supply Operations
             </span>
-            <span className="text-slate-300 hidden lg:inline" aria-hidden="true">
+            <span className="text-slate-300 hidden xl:inline" aria-hidden="true">
               /
             </span>
             <span className="font-display font-semibold text-[#071936] truncate text-[14px]">
@@ -268,6 +287,29 @@ function MixFlowWorkspace() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            <div className="hidden md:flex items-center gap-3.5 px-3 py-1.5 bg-[#f3f6fb] border border-[#dce4f0] rounded-md text-xs">
+              <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+                <span className="text-slate-500 font-medium">Actual Qty:</span>
+                <LiveOdometer
+                  value={actualPlacedM3}
+                  decimals={1}
+                  className="font-mono font-bold text-emerald-700"
+                />
+                <span className="font-mono text-[11px] font-semibold text-emerald-700">m³</span>
+              </div>
+              <span className="text-slate-300" aria-hidden="true">
+                |
+              </span>
+              <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+                <span className="text-slate-500 font-medium">Live Qty:</span>
+                <LiveOdometer
+                  value={liveDispatchedM3}
+                  decimals={1}
+                  className="font-mono font-bold text-[#0b74b0]"
+                />
+                <span className="font-mono text-[11px] font-semibold text-[#0b74b0]">m³</span>
+              </div>
+            </div>
             {activeTab !== 'dispatch' ? (
               <motion.button
                 type="button"
@@ -304,6 +346,27 @@ function MixFlowWorkspace() {
             </div>
           </div>
         </header>
+
+        <div className="md:hidden bg-white border-b border-[#dce4f0] px-4 py-1.5 flex items-center justify-between gap-3 text-[11.5px]">
+          <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+            <span className="text-slate-500 font-medium">Actual Qty:</span>
+            <LiveOdometer
+              value={actualPlacedM3}
+              decimals={1}
+              className="font-mono font-bold text-emerald-700"
+            />
+            <span className="font-mono font-semibold text-emerald-700">m³</span>
+          </div>
+          <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+            <span className="text-slate-500 font-medium">Live Qty:</span>
+            <LiveOdometer
+              value={liveDispatchedM3}
+              decimals={1}
+              className="font-mono font-bold text-[#0b74b0]"
+            />
+            <span className="font-mono font-semibold text-[#0b74b0]">m³</span>
+          </div>
+        </div>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-10 max-w-[1440px] w-full mx-auto">
           <AnimatePresence mode="wait">

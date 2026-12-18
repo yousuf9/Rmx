@@ -18,26 +18,26 @@ function RollingDigit({
 }) {
   return (
     <span
-      className={`relative inline-flex overflow-hidden align-baseline ${cellClassName || ''}`}
-      style={{ height: '1.15em', lineHeight: '1.15em' }}
+      className={`relative inline-block overflow-hidden select-none align-bottom ${cellClassName || ''}`}
+      style={{ height: '1.2em', lineHeight: '1.2em' }}
       aria-hidden="true"
     >
       <motion.span
         initial={false}
-        animate={{ y: `-${digit * 10}%` }}
+        animate={{ y: `${-digit * 1.2}em` }}
         transition={{
           type: 'spring',
           stiffness: 230,
           damping: 26,
           mass: 0.7,
         }}
-        className="flex flex-col will-change-transform"
+        className="flex flex-col items-center will-change-transform"
       >
         {DIGITS.map((d) => (
           <span
             key={d}
-            className={`flex items-center justify-center ${digitClassName}`}
-            style={{ height: '1.15em', lineHeight: '1.15em' }}
+            className={`flex items-center justify-center shrink-0 ${digitClassName}`}
+            style={{ height: '1.2em', lineHeight: '1.2em' }}
           >
             {d}
           </span>
@@ -93,7 +93,7 @@ export function LiveOdometer({
 
   return (
     <span
-      className={`inline-flex items-baseline font-mono tabular-nums transition-opacity duration-200 ${className}`}
+      className={`inline-flex items-center font-mono tabular-nums leading-none transition-opacity duration-200 ${className}`}
       aria-label={formatted}
     >
       {chars.map((ch, idx) => {
@@ -120,11 +120,12 @@ export function LiveOdometer({
           <span
             key={`s-${keyFromRight}`}
             aria-hidden="true"
-            className={
+            style={{ height: '1.2em', lineHeight: '1.2em' }}
+            className={`inline-flex items-center ${
               mechanicalCells
                 ? 'px-[0.06em] text-blue-300/60 font-semibold select-none'
                 : 'select-none'
-            }
+            }`}
           >
             {ch}
           </span>
@@ -145,6 +146,7 @@ interface WallboardOverlayProps {
     inTransitM3: number;
     arrivedM3: number;
     activeM3: number;
+    totalDispatchedM3: number;
     inTransitCount: number;
     arrivedCount: number;
     completedCount: number;
@@ -267,8 +269,8 @@ export function WallboardOverlay({
           <div className="space-y-6">
             <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-6">
               <div className="space-y-2">
-                <div className="text-xs font-medium text-blue-200/80">
-                  Cumulative Concrete Placed (Live Real-Time Counter)
+                <div className="text-xs font-medium text-emerald-300">
+                  Live Actual Qty Placed (Completed on Site)
                 </div>
                 <div className="flex flex-wrap items-baseline gap-4">
                   <LiveOdometer
@@ -286,6 +288,13 @@ export function WallboardOverlay({
 
               <div className="flex flex-wrap items-end gap-8">
                 <div>
+                  <div className="text-xs text-sky-300">Live Dispatched Qty</div>
+                  <div className="mt-1 flex items-baseline gap-1.5 text-3xl sm:text-4xl font-bold text-sky-300">
+                    <LiveOdometer value={metrics.totalDispatchedM3} decimals={1} />
+                    <span className="font-mono text-base text-blue-200/70">m³</span>
+                  </div>
+                </div>
+                <div>
                   <div className="text-xs text-blue-200/75">Pour Completion</div>
                   <div className="mt-1 flex items-baseline gap-1 text-3xl sm:text-4xl font-bold text-white">
                     <LiveOdometer value={metrics.progressPct} decimals={2} useGrouping={false} />
@@ -294,7 +303,7 @@ export function WallboardOverlay({
                 </div>
                 <div>
                   <div className="text-xs text-blue-200/75">Active Pipeline</div>
-                  <div className="mt-1 flex items-baseline gap-1.5 text-3xl sm:text-4xl font-bold text-sky-300">
+                  <div className="mt-1 flex items-baseline gap-1.5 text-3xl sm:text-4xl font-bold text-purple-300">
                     <span className="font-mono text-xl">+</span>
                     <LiveOdometer value={metrics.activeM3} decimals={1} />
                     <span className="font-mono text-base text-blue-200/70">m³</span>
@@ -324,14 +333,40 @@ export function WallboardOverlay({
             {/* 4 Big Animated Telemetry Counters */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-[#0b2147]/80 border border-white/10 rounded-lg p-5">
-                <div className="text-xs text-blue-200/75">In Transit Mixers</div>
+                <div className="text-xs text-blue-200/75">In Transit Qty</div>
                 <div className="mt-2 flex items-baseline justify-between gap-2">
-                  <LiveOdometer
-                    value={metrics.inTransitCount}
-                    className="text-4xl sm:text-5xl font-bold text-white"
-                  />
-                  <span className="font-mono text-sm text-sky-300 tabular-nums">
-                    {metrics.inTransitM3.toFixed(1)} m³
+                  <span className="inline-flex items-baseline gap-1.5 text-4xl sm:text-5xl font-bold text-sky-300">
+                    <LiveOdometer value={metrics.inTransitM3} decimals={1} />
+                    <span className="font-mono text-lg">m³</span>
+                  </span>
+                  <span className="font-mono text-sm text-blue-200/80 tabular-nums">
+                    {metrics.inTransitCount} TMs
+                  </span>
+                </div>
+              </div>
+
+              <div className="bg-[#0b2147]/80 border border-white/10 rounded-lg p-5">
+                <div className="text-xs text-blue-200/75">Unloading On Site Qty</div>
+                <div className="mt-2 flex items-baseline justify-between gap-2">
+                  <span className="inline-flex items-baseline gap-1.5 text-4xl sm:text-5xl font-bold text-purple-300">
+                    <LiveOdometer value={metrics.arrivedM3} decimals={1} />
+                    <span className="font-mono text-lg">m³</span>
+                  </span>
+                  <span className="font-mono text-sm text-purple-200/80 tabular-nums">
+                    {metrics.arrivedCount} TMs
+                  </span>
+                </div>
+              </div>
+
+              <div className="bg-[#0b2147]/80 border border-white/10 rounded-lg p-5">
+                <div className="text-xs text-emerald-200/85">Actual Placed Qty</div>
+                <div className="mt-2 flex items-baseline justify-between gap-2">
+                  <span className="inline-flex items-baseline gap-1.5 text-4xl sm:text-5xl font-bold text-emerald-400">
+                    <LiveOdometer value={metrics.completedM3} decimals={1} />
+                    <span className="font-mono text-lg">m³</span>
+                  </span>
+                  <span className="font-mono text-sm text-emerald-300/80 tabular-nums">
+                    {metrics.completedCount} done
                   </span>
                 </div>
               </div>
@@ -359,32 +394,6 @@ export function WallboardOverlay({
                     }`}
                   >
                     {metrics.overdueCount > 0 ? 'Action Required' : 'Within SLA'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="bg-[#0b2147]/80 border border-white/10 rounded-lg p-5">
-                <div className="text-xs text-blue-200/75">Unloading On Site</div>
-                <div className="mt-2 flex items-baseline justify-between gap-2">
-                  <LiveOdometer
-                    value={metrics.arrivedCount}
-                    className="text-4xl sm:text-5xl font-bold text-purple-300"
-                  />
-                  <span className="font-mono text-sm text-purple-200/80 tabular-nums">
-                    {metrics.arrivedM3.toFixed(1)} m³
-                  </span>
-                </div>
-              </div>
-
-              <div className="bg-[#0b2147]/80 border border-white/10 rounded-lg p-5">
-                <div className="text-xs text-blue-200/75">Completed Loads</div>
-                <div className="mt-2 flex items-baseline justify-between gap-2">
-                  <LiveOdometer
-                    value={metrics.completedCount}
-                    className="text-4xl sm:text-5xl font-bold text-emerald-400"
-                  />
-                  <span className="font-mono text-sm text-emerald-300/80 tabular-nums">
-                    {metrics.completedM3.toFixed(1)} m³
                   </span>
                 </div>
               </div>

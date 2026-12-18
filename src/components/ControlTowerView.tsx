@@ -61,7 +61,7 @@ export function ControlTowerView({
   onSyncState,
 }: ControlTowerViewProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ACTIVE');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [plantFilter, setPlantFilter] = useState<string>('ALL');
   const [pointFilter, setPointFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -165,6 +165,8 @@ export function ControlTowerView({
     }
 
     const activeM3 = inTransitM3 + arrivedM3;
+    const totalDispatchedM3 = completedM3 + activeM3;
+    const totalTripsCount = inTransitCount + arrivedCount + completedCount;
     const progressPct = Math.min(100, (completedM3 / Math.max(1, config.targetVolumeM3)) * 100);
     const committedPct = Math.min(
       100,
@@ -176,6 +178,8 @@ export function ControlTowerView({
       inTransitM3,
       arrivedM3,
       activeM3,
+      totalDispatchedM3,
+      totalTripsCount,
       inTransitCount,
       arrivedCount,
       completedCount,
@@ -205,6 +209,9 @@ export function ControlTowerView({
       })
       .sort((a, b) => {
         if (a.isOverdue !== b.isOverdue) return a.isOverdue ? -1 : 1;
+        const rank = (s: TripRecord['status']) =>
+          s === 'IN_TRANSIT' ? 0 : s === 'ARRIVED' ? 1 : 2;
+        if (rank(a.status) !== rank(b.status)) return rank(a.status) - rank(b.status);
         return b.dispatchMs - a.dispatchMs;
       });
   }, [enrichedTrips, statusFilter, plantFilter, pointFilter, searchQuery]);
@@ -580,12 +587,13 @@ export function ControlTowerView({
             </div>
           )}
 
-          {/* Animated Rolling-Digit Pour Counter + Graduated Spectrum Scale */}
+          {/* Animated Rolling-Digit Live Qty + Actual Placed Qty Command Display */}
           <div className="space-y-4">
-            <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-sky-300/90">
-                  Live Concrete Placed Counter
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 xl:items-end">
+              {/* Primary Anchor: Live Actual Placed Qty */}
+              <div className="xl:col-span-6 space-y-1.5">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-emerald-300">
+                  Live Actual Qty Placed (Completed on Site)
                 </div>
                 <div className="flex flex-wrap items-baseline gap-3">
                   <LiveOdometer
@@ -596,7 +604,7 @@ export function ControlTowerView({
                     className="text-3xl sm:text-4xl lg:text-[42px] font-bold text-white tracking-tight"
                   />
                   <span className="text-sm text-blue-200/85">
-                    m³ placed of{' '}
+                    m³ actual of{' '}
                     <strong className="font-mono text-white tabular-nums">
                       {config.targetVolumeM3.toLocaleString()} m³
                     </strong>
@@ -604,37 +612,56 @@ export function ControlTowerView({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-mono tabular-nums text-blue-200/85">
-                <span className="inline-flex items-baseline gap-1">
-                  <LiveOdometer
-                    value={metrics.progressPct}
-                    decimals={2}
-                    useGrouping={false}
-                    className="text-white font-bold"
-                  />
-                  <strong className="text-white">%</strong>
-                  <span>complete</span>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-baseline gap-1">
-                  <strong className="text-sky-300">+</strong>
-                  <LiveOdometer
-                    value={metrics.activeM3}
-                    decimals={1}
-                    className="text-sky-300 font-bold"
-                  />
-                  <strong className="text-sky-300">m³</strong>
-                  <span>in pipeline</span>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-baseline gap-1">
-                  <LiveOdometer
-                    value={metrics.remainingM3}
-                    decimals={1}
-                    className="text-blue-100 font-semibold"
-                  />
-                  <span>m³ remaining</span>
-                </span>
+              {/* Secondary Anchor: Live Dispatched Qty (All Active + Completed Loads) */}
+              <div className="xl:col-span-6 flex flex-col sm:flex-row sm:items-end xl:justify-end gap-4">
+                <div className="bg-[#0b2349]/75 border border-white/15 rounded-md px-4 py-3 space-y-1">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-sky-300">
+                    Live Dispatched Qty (Total Entered)
+                  </div>
+                  <div className="flex items-baseline gap-2.5">
+                    <LiveOdometer
+                      value={metrics.totalDispatchedM3}
+                      decimals={1}
+                      minIntegerDigits={5}
+                      mechanicalCells
+                      className="text-2xl sm:text-3xl font-bold text-sky-300 tracking-tight"
+                    />
+                    <span className="text-xs font-mono text-blue-200/85 tabular-nums">
+                      m³ ({metrics.totalTripsCount} {metrics.totalTripsCount === 1 ? 'load' : 'loads'})
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1 text-xs font-mono tabular-nums text-blue-200/85 pb-0.5">
+                  <span className="inline-flex items-baseline gap-1">
+                    <LiveOdometer
+                      value={metrics.progressPct}
+                      decimals={2}
+                      useGrouping={false}
+                      className="text-white font-bold"
+                    />
+                    <strong className="text-white">%</strong>
+                    <span>actual placed</span>
+                  </span>
+                  <span className="inline-flex items-baseline gap-1">
+                    <strong className="text-sky-300">+</strong>
+                    <LiveOdometer
+                      value={metrics.activeM3}
+                      decimals={1}
+                      className="text-sky-300 font-bold"
+                    />
+                    <strong className="text-sky-300">m³</strong>
+                    <span>active in pipeline</span>
+                  </span>
+                  <span className="inline-flex items-baseline gap-1">
+                    <LiveOdometer
+                      value={metrics.remainingM3}
+                      decimals={1}
+                      className="text-blue-100 font-semibold"
+                    />
+                    <span>m³ remaining</span>
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -678,18 +705,46 @@ export function ControlTowerView({
           </div>
         </div>
 
-        {/* 4-Column Animated Rolling Telemetry Strip */}
+        {/* 4-Column Animated Rolling Live Qty & Telemetry Strip */}
         <div className="relative z-10 grid grid-cols-2 lg:grid-cols-4 border-t border-white/12 divide-y lg:divide-y-0 divide-x divide-white/12 bg-[#06142c]/92 backdrop-blur-xs">
           <div className="px-5 py-4">
-            <div className="text-[11.5px] font-medium text-blue-200/75">In Transit</div>
+            <div className="text-[11.5px] font-medium text-blue-200/75">In Transit Qty</div>
             <div className="mt-1.5 flex items-baseline justify-between gap-2">
-              <LiveOdometer
-                value={metrics.inTransitCount}
-                className="text-2xl font-bold text-sky-300"
-              />
-              <span className="font-mono text-xs text-blue-200/80 tabular-nums inline-flex items-baseline gap-1">
+              <span className="inline-flex items-baseline gap-1 text-2xl font-bold text-sky-300">
                 <LiveOdometer value={metrics.inTransitM3} decimals={1} />
-                <span>m³</span>
+                <span className="font-mono text-xs font-semibold">m³</span>
+              </span>
+              <span className="font-mono text-xs text-blue-200/80 tabular-nums inline-flex items-baseline gap-1">
+                <LiveOdometer value={metrics.inTransitCount} />
+                <span>{metrics.inTransitCount === 1 ? 'TM' : 'TMs'}</span>
+              </span>
+            </div>
+          </div>
+
+          <div className="px-5 py-4">
+            <div className="text-[11.5px] font-medium text-blue-200/75">Unloading On Site Qty</div>
+            <div className="mt-1.5 flex items-baseline justify-between gap-2">
+              <span className="inline-flex items-baseline gap-1 text-2xl font-bold text-purple-300">
+                <LiveOdometer value={metrics.arrivedM3} decimals={1} />
+                <span className="font-mono text-xs font-semibold">m³</span>
+              </span>
+              <span className="font-mono text-xs text-blue-200/80 tabular-nums inline-flex items-baseline gap-1">
+                <LiveOdometer value={metrics.arrivedCount} />
+                <span>{metrics.arrivedCount === 1 ? 'TM' : 'TMs'}</span>
+              </span>
+            </div>
+          </div>
+
+          <div className="px-5 py-4">
+            <div className="text-[11.5px] font-medium text-emerald-200/85">Actual Placed Qty</div>
+            <div className="mt-1.5 flex items-baseline justify-between gap-2">
+              <span className="inline-flex items-baseline gap-1 text-2xl font-bold text-emerald-400">
+                <LiveOdometer value={metrics.completedM3} decimals={1} />
+                <span className="font-mono text-xs font-semibold">m³</span>
+              </span>
+              <span className="font-mono text-xs text-blue-200/80 tabular-nums inline-flex items-baseline gap-1">
+                <LiveOdometer value={metrics.completedCount} />
+                <span>done</span>
               </span>
             </div>
           </div>
@@ -715,34 +770,6 @@ export function ControlTowerView({
                 }`}
               >
                 {metrics.overdueCount > 0 ? 'Past SLA' : 'Within SLA'}
-              </span>
-            </div>
-          </div>
-
-          <div className="px-5 py-4">
-            <div className="text-[11.5px] font-medium text-blue-200/75">Unloading On Site</div>
-            <div className="mt-1.5 flex items-baseline justify-between gap-2">
-              <LiveOdometer
-                value={metrics.arrivedCount}
-                className="text-2xl font-bold text-purple-300"
-              />
-              <span className="font-mono text-xs text-blue-200/80 tabular-nums inline-flex items-baseline gap-1">
-                <LiveOdometer value={metrics.arrivedM3} decimals={1} />
-                <span>m³</span>
-              </span>
-            </div>
-          </div>
-
-          <div className="px-5 py-4">
-            <div className="text-[11.5px] font-medium text-blue-200/75">Completed Loads</div>
-            <div className="mt-1.5 flex items-baseline justify-between gap-2">
-              <LiveOdometer
-                value={metrics.completedCount}
-                className="text-2xl font-bold text-emerald-400"
-              />
-              <span className="font-mono text-xs text-blue-200/80 tabular-nums inline-flex items-baseline gap-1">
-                <LiveOdometer value={metrics.completedM3} decimals={1} />
-                <span>m³</span>
               </span>
             </div>
           </div>
