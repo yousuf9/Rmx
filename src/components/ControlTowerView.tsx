@@ -5,6 +5,9 @@ import {
   CheckCircle2,
   Database,
   Download,
+  Eye,
+  EyeOff,
+  Lock,
   MapPin,
   Phone,
   RotateCcw,
@@ -30,6 +33,7 @@ import {
   resetShiftData,
   seedDemoShift,
   updateProjectConfig,
+  verifyClearShiftPassword,
 } from '../lib/api';
 import type { LiveAppState, ProjectConfig, TripRecord } from '../types/domain';
 import { LiveOdometer, WallboardOverlay, WallboardTriggerButton } from './LiveOdometer';
@@ -69,7 +73,10 @@ export function ControlTowerView({
 
   const [seeding, setSeeding] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const [confirmReset, setConfirmReset] = useState(false);
+  const [showClearModal, setShowClearModal] = useState(false);
+  const [clearPassword, setClearPassword] = useState('');
+  const [showClearPassword, setShowClearPassword] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
   const [deletingTripId, setDeletingTripId] = useState<string | null>(null);
   const [busyTripId, setBusyTripId] = useState<string | null>(null);
   const [issueBayChoice, setIssueBayChoice] = useState<Record<string, string>>({});
@@ -343,16 +350,40 @@ export function ControlTowerView({
     }
   };
 
-  const handleResetShift = async () => {
+  const openClearShiftModal = () => {
+    setClearPassword('');
+    setShowClearPassword(false);
+    setClearError(null);
+    setShowClearModal(true);
+  };
+
+  const closeClearShiftModal = () => {
+    if (resetting) return;
+    setShowClearModal(false);
+    setClearPassword('');
+    setShowClearPassword(false);
+    setClearError(null);
+  };
+
+  const handleResetShift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!clearPassword) {
+      setClearError('Enter the administrator password to clear the shift.');
+      return;
+    }
     setResetting(true);
+    setClearError(null);
     setBannerError(null);
     try {
+      await verifyClearShiftPassword(clearPassword);
       const nextState = await resetShiftData();
       onSyncState(nextState);
-      setConfirmReset(false);
+      setShowClearModal(false);
+      setClearPassword('');
+      setShowClearPassword(false);
     } catch (err) {
-      const e = err as Error;
-      setBannerError(e.message || 'Unable to clear shift.');
+      const e2 = err as Error;
+      setClearError(e2.message || 'Unable to clear shift.');
     } finally {
       setResetting(false);
     }
@@ -549,34 +580,15 @@ export function ControlTowerView({
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span>SLA &amp; Target</span>
               </button>
-              {trips.length > 0 && !confirmReset && (
+              {trips.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setConfirmReset(true)}
-                  className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-blue-200/75 hover:text-rose-300 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  onClick={openClearShiftModal}
+                  className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-blue-200/80 hover:text-rose-300 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  <Lock className="w-3.5 h-3.5" />
                   <span>Clear Shift</span>
                 </button>
-              )}
-              {confirmReset && (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={resetting}
-                    onClick={handleResetShift}
-                    className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-[#bd3861] rounded-md hover:bg-[#a12d51] whitespace-nowrap cursor-pointer"
-                  >
-                    {resetting ? 'Clearing...' : 'Confirm Clear'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmReset(false)}
-                    className="min-h-[38px] px-2.5 py-1.5 text-xs font-medium text-blue-200 hover:text-white cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </div>
               )}
             </div>
           </div>
@@ -1716,6 +1728,124 @@ export function ControlTowerView({
                       className="min-h-[40px] px-4 py-2 text-sm font-semibold text-white bg-[#071936] rounded-md hover:bg-[#0e2750] disabled:opacity-60 cursor-pointer"
                     >
                       {savingSla ? 'Saving...' : 'Save Settings'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Password-Protected Clear Shift Modal */}
+      <AnimatePresence>
+        {showClearModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-50 bg-[#071936]/70 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="bg-white border border-[#dce4f0] rounded-lg max-w-md w-full overflow-hidden shadow-xl"
+            >
+              <div className="h-[3px] w-full bg-[#bd3861]" aria-hidden="true" />
+              <div className="p-6 space-y-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-md bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0 text-[#bd3861]">
+                      <Lock className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-bold text-[#071936]">
+                        Clear Live Shift Data
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Password required to prevent accidental reset for all users
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeClearShiftModal}
+                    disabled={resetting}
+                    className="w-8 h-8 rounded-md text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer disabled:opacity-50"
+                    aria-label="Close modal"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-md text-xs text-slate-700 leading-relaxed">
+                  This permanently erases all <strong className="font-mono text-[#071936]">{trips.length}</strong> recorded dispatch and unloading trips ({metrics.totalDispatchedM3.toFixed(1)} m³) from the shared live shift for every connected operator.
+                </div>
+
+                <form onSubmit={handleResetShift} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="clear-shift-password"
+                      className="text-xs font-semibold text-slate-700"
+                    >
+                      Administrator Password
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="clear-shift-password"
+                        type={showClearPassword ? 'text' : 'password'}
+                        required
+                        autoFocus
+                        autoComplete="current-password"
+                        maxLength={128}
+                        value={clearPassword}
+                        onChange={(e) => {
+                          setClearPassword(e.target.value);
+                          if (clearError) setClearError(null);
+                        }}
+                        placeholder="Enter password to confirm clear"
+                        className="w-full min-h-[42px] pl-3 pr-10 py-2 text-sm border border-[#c6d4e8] rounded-md focus:outline-none focus:border-[#bd3861]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowClearPassword((prev) => !prev)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-md text-slate-500 hover:text-[#071936] flex items-center justify-center cursor-pointer"
+                        aria-label={showClearPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showClearPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {clearError && (
+                    <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-md text-xs text-[#bd3861] font-medium">
+                      {clearError}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={closeClearShiftModal}
+                      disabled={resetting}
+                      className="min-h-[40px] px-4 py-2 text-sm font-medium text-slate-600 hover:text-[#071936] cursor-pointer disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={resetting || !clearPassword}
+                      className="min-h-[40px] px-4 py-2 text-sm font-semibold text-white bg-[#bd3861] rounded-md hover:bg-[#a12d51] disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{resetting ? 'Verifying & Clearing...' : 'Verify & Clear Shift'}</span>
                     </button>
                   </div>
                 </form>

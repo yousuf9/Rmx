@@ -903,3 +903,25 @@ export async function resetShiftData(): Promise<LiveAppState> {
     handleFirestoreError(error, OperationType.DELETE, TRIPS_COLLECTION);
   }
 }
+
+export async function verifyClearShiftPassword(password: string): Promise<void> {
+  const res = await fetch('/api/clear-shift/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+
+  if (!res.ok) {
+    let message = 'Incorrect password. Shift data was not cleared.';
+    try {
+      const data = (await res.json()) as { error?: unknown };
+      if (typeof data?.error === 'string' && data.error.trim()) {
+        message = data.error;
+      }
+    } catch {
+      // keep default error message
+    }
+    throw new Error(message);
+  }
+}
+
