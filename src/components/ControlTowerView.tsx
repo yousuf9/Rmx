@@ -22,6 +22,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   formatDuration,
   formatShortTime,
+  getDefaultBayIdForPlant,
   RMX_PLANTS,
   UNLOADING_POINTS,
 } from '../constants/stations';
@@ -881,14 +882,7 @@ export function ControlTowerView({
           ) : (
             <div className="divide-y divide-[#eaf0f8] max-h-[380px] overflow-y-auto">
               {issueLists.overdue.map((trip) => {
-                const defaultBay =
-                  issueBayChoice[trip.id] ||
-                  UNLOADING_POINTS[
-                    Math.floor(
-                      Math.max(0, RMX_PLANTS.findIndex((p) => p.id === trip.plantId)) / 2,
-                    )
-                  ]?.id ||
-                  'UP-01';
+                const defaultBay = issueBayChoice[trip.id] || getDefaultBayIdForPlant(trip.plantId);
                 const cachedContact = contactCache[trip.id];
                 return (
                   <div key={`iss-ov-${trip.id}`} className="p-4 bg-rose-50/60 space-y-2.5">
@@ -1193,7 +1187,7 @@ export function ControlTowerView({
               aria-label="Filter by RMX Plant"
               className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-[#dce4f0] rounded-md focus:outline-none focus:border-[#0b74b0]"
             >
-              <option value="ALL">All 10 RMX Plants</option>
+              <option value="ALL">All {RMX_PLANTS.length} RMX Plants</option>
               {RMX_PLANTS.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.id} · {p.name}
@@ -1232,7 +1226,7 @@ export function ControlTowerView({
             </h3>
             <p className="text-sm text-slate-500 max-w-md mx-auto">
               {trips.length === 0
-                ? 'Dispatch the first transit mixer from any of the 10 RMX plants or load a sample shift to inspect live transit timers and corridor flow.'
+                ? `Dispatch the first transit mixer from any of the ${RMX_PLANTS.length} RMX plants or load a sample shift to inspect live transit timers and corridor flow.`
                 : 'Adjust the status tab, plant selector, or TM registration search above.'}
             </p>
             {trips.length === 0 && (
@@ -1442,13 +1436,7 @@ export function ControlTowerView({
                             <button
                               type="button"
                               onClick={() => {
-                                const mappedIdx = Math.floor(
-                                  Math.max(
-                                    0,
-                                    RMX_PLANTS.findIndex((p) => p.id === trip.plantId),
-                                  ) / 2,
-                                );
-                                const bayId = UNLOADING_POINTS[mappedIdx]?.id || 'UP-01';
+                                const bayId = getDefaultBayIdForPlant(trip.plantId);
                                 void handleQuickArrive(trip, bayId);
                               }}
                               disabled={busyTripId === trip.id}
@@ -1495,15 +1483,19 @@ export function ControlTowerView({
         )}
       </section>
 
-      {/* Network Throughput Matrix: 10 RMX Plants & 5 Unloading Points */}
+      {/* Network Throughput Matrix: 12 RMX Plants & 5 Unloading Points */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <section className="xl:col-span-7 bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
           <div className="px-5 py-4 border-b border-[#dce4f0] flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-bold text-[#071936]">10 RMX Supply Plants</h2>
+              <h2 className="text-sm font-bold text-[#071936]">
+                {RMX_PLANTS.length} RMX Supply Plants
+              </h2>
               <p className="text-xs text-slate-500">Click any plant row to filter the live board</p>
             </div>
-            <span className="font-mono text-xs text-slate-500 tabular-nums">RMX-01 – RMX-10</span>
+            <span className="font-mono text-xs text-slate-500 tabular-nums">
+              RMX-01 – RMX-{String(RMX_PLANTS.length).padStart(2, '0')}
+            </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -1527,7 +1519,12 @@ export function ControlTowerView({
                   >
                     <td className="py-2.5 px-5 whitespace-nowrap">
                       <span className="font-mono font-bold text-[#071936]">{plant.id}</span>
-                      <span className="text-slate-500"> · {plant.name}</span>
+                      <span className="text-slate-700 font-medium"> · {plant.name}</span>
+                      {plant.vendorCode && (
+                        <span className="ml-1.5 font-mono text-[11px] text-slate-400">
+                          ({plant.vendorCode})
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 px-3 w-28">
                       <div className="w-full h-1.5 bg-[#eaf0f8] rounded-full overflow-hidden">

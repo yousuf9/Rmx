@@ -34,7 +34,7 @@
     },
     "Trip": {
       "title": "Trip",
-      "description": "Single concrete delivery trip from one of the 10 RMX plants to one of the 5 unloading points.",
+      "description": "Single concrete delivery trip from one of the 12 RMX plants to one of the 5 unloading points.",
       "type": "object",
       "properties": {
         "tripCode": {
@@ -58,7 +58,7 @@
           "type": "string",
           "minLength": 5,
           "maxLength": 16,
-          "pattern": "^RMX-(0[1-9]|10)$"
+          "pattern": "^RMX-(0[1-9]|1[0-2])$"
         },
         "plantName": {
           "type": "string",
@@ -208,7 +208,7 @@
         "lastPlantId": {
           "type": "string",
           "maxLength": 16,
-          "pattern": "^(|RMX-(0[1-9]|10))$"
+          "pattern": "^(|RMX-(0[1-9]|1[0-2]))$"
         },
         "lastPointId": {
           "type": "string",

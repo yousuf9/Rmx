@@ -55,7 +55,7 @@ service cloud.firestore {
         data.tripCode is string && data.tripCode.size() >= 4 && data.tripCode.size() <= 24 && data.tripCode.matches('^[A-Z0-9_\\-]+$') &&
         data.tmId is string && data.tmId.size() >= 2 && data.tmId.size() <= 24 && data.tmId.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.tmNumber is string && data.tmNumber.size() >= 2 && data.tmNumber.size() <= 24 &&
-        data.plantId is string && data.plantId.size() >= 5 && data.plantId.size() <= 16 && data.plantId.matches('^RMX-(0[1-9]|10)$') &&
+        data.plantId is string && data.plantId.size() >= 5 && data.plantId.size() <= 16 && data.plantId.matches('^RMX-(0[1-9]|1[0-2])$') &&
         data.plantName is string && data.plantName.size() >= 2 && data.plantName.size() <= 64 &&
         data.quantityM3 is number && data.quantityM3 > 0 && data.quantityM3 <= 15 &&
         data.status is string && data.status in ['IN_TRANSIT', 'ARRIVED', 'COMPLETED'] &&
@@ -96,7 +96,7 @@ service cloud.firestore {
         data.tmNumber is string && data.tmNumber.size() >= 2 && data.tmNumber.size() <= 24 &&
         data.status is string && data.status in ['AVAILABLE', 'IN_TRANSIT', 'ARRIVED'] &&
         data.activeTripId is string && data.activeTripId.size() <= 128 &&
-        data.lastPlantId is string && data.lastPlantId.size() <= 16 && data.lastPlantId.matches('^(|RMX-(0[1-9]|10))$') &&
+        data.lastPlantId is string && data.lastPlantId.size() <= 16 && data.lastPlantId.matches('^(|RMX-(0[1-9]|1[0-2]))$') &&
         data.lastPointId is string && data.lastPointId.size() <= 16 && data.lastPointId.matches('^(|UP-0[1-5])$') &&
         data.totalTrips is number && data.totalTrips >= 0 && data.totalTrips <= 100000 &&
         data.totalVolumeM3 is number && data.totalVolumeM3 >= 0 && data.totalVolumeM3 <= 1000000 &&
@@ -242,7 +242,7 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /mixers/{tmId} {
       allow get: if isValidId(tmId) && (resource == null || existing().status in ['AVAILABLE', 'IN_TRANSIT', 'ARRIVED']);
-      allow list: if request.query.limit != null && request.query.limit <= 250;
+      allow list: if request.query.limit != null && request.query.limit <= 300;
 
       allow create: if isValidId(tmId) &&
         isValidMixer(incoming(), tmId) &&

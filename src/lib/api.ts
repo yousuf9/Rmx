@@ -181,7 +181,7 @@ export async function fetchInitialState(): Promise<LiveAppState> {
   }
 
   try {
-    const mixersSnap = await getDocs(query(collection(db, MIXERS_COLLECTION), limit(250)));
+    const mixersSnap = await getDocs(query(collection(db, MIXERS_COLLECTION), limit(300)));
     mixers = mixersSnap.docs.map((d) => mapMixerDoc(d.id, d.data()));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, MIXERS_COLLECTION);
@@ -260,7 +260,7 @@ export function subscribeLiveState(
   );
 
   const unsubMixers = onSnapshot(
-    query(collection(db, MIXERS_COLLECTION), limit(250)),
+    query(collection(db, MIXERS_COLLECTION), limit(300)),
     (snap) => {
       latestMixers = snap.docs.map((d) => mapMixerDoc(d.id, d.data()));
       mixersLoaded = true;
@@ -723,8 +723,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
     const demoEntries = [
       {
         code: 'TRP-DEMO-101',
-        tmNumber: 'TM-04-8821',
-        plantIndex: 2,
+        tmNumber: 'AP39WF7188',
+        plantIndex: 0,
         qty: 8.0,
         status: 'IN_TRANSIT' as TripStatus,
         dispatchedAgoMin: 74,
@@ -733,8 +733,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
       },
       {
         code: 'TRP-DEMO-102',
-        tmNumber: 'TM-01-4092',
-        plantIndex: 0,
+        tmNumber: 'TG09U5069',
+        plantIndex: 1,
         qty: 7.5,
         status: 'IN_TRANSIT' as TripStatus,
         dispatchedAgoMin: 49,
@@ -743,7 +743,7 @@ export async function seedDemoShift(): Promise<LiveAppState> {
       },
       {
         code: 'TRP-DEMO-103',
-        tmNumber: 'TM-06-3118',
+        tmNumber: 'TG07V4796',
         plantIndex: 5,
         qty: 7.0,
         status: 'IN_TRANSIT' as TripStatus,
@@ -753,8 +753,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
       },
       {
         code: 'TRP-DEMO-104',
-        tmNumber: 'TM-08-7740',
-        plantIndex: 7,
+        tmNumber: 'AP39UU6455',
+        plantIndex: 10,
         qty: 8.0,
         status: 'IN_TRANSIT' as TripStatus,
         dispatchedAgoMin: 11,
@@ -762,8 +762,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
       },
       {
         code: 'TRP-DEMO-105',
-        tmNumber: 'TM-02-5219',
-        plantIndex: 1,
+        tmNumber: 'AP39WQ1601',
+        plantIndex: 3,
         qty: 7.5,
         status: 'ARRIVED' as TripStatus,
         dispatchedAgoMin: 46,
@@ -773,8 +773,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
       },
       {
         code: 'TRP-DEMO-106',
-        tmNumber: 'TM-05-6034',
-        plantIndex: 4,
+        tmNumber: 'AP39UQ8943',
+        plantIndex: 7,
         qty: 9.0,
         status: 'ARRIVED' as TripStatus,
         dispatchedAgoMin: 38,
@@ -784,7 +784,7 @@ export async function seedDemoShift(): Promise<LiveAppState> {
       },
       {
         code: 'TRP-DEMO-107',
-        tmNumber: 'TM-09-1184',
+        tmNumber: 'AP39WR3377',
         plantIndex: 8,
         qty: 8.0,
         status: 'COMPLETED' as TripStatus,
@@ -796,8 +796,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
       },
       {
         code: 'TRP-DEMO-108',
-        tmNumber: 'TM-10-2950',
-        plantIndex: 9,
+        tmNumber: 'AP39WU3566',
+        plantIndex: 11,
         qty: 7.5,
         status: 'COMPLETED' as TripStatus,
         dispatchedAgoMin: 95,
@@ -879,7 +879,7 @@ export async function resetShiftData(): Promise<LiveAppState> {
   try {
     const [tripsSnap, mixersSnap] = await Promise.all([
       getDocs(query(collection(db, TRIPS_COLLECTION), limit(500))),
-      getDocs(query(collection(db, MIXERS_COLLECTION), limit(250))),
+      getDocs(query(collection(db, MIXERS_COLLECTION), limit(300))),
     ]);
 
     const refsToDelete = [

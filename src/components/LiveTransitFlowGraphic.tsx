@@ -13,6 +13,7 @@ import {
 import {
   formatDuration,
   formatShortTime,
+  getDefaultBayIndexForPlantIndex,
   RMX_PLANTS,
   UNLOADING_POINTS,
 } from '../constants/stations';
@@ -92,8 +93,8 @@ export function LiveTransitFlowGraphic({
   );
   const arrivedTrips = useMemo(() => trips.filter((t) => t.status === 'ARRIVED'), [trips]);
 
-  const plantY = (idx: number) => 30 + idx * 38;
-  const pointY = (idx: number) => 56 + idx * 74;
+  const plantY = (idx: number) => 30 + idx * 34;
+  const pointY = (idx: number) => 58 + idx * 80;
 
   const plantMetrics = useMemo(() => {
     const map = RMX_PLANTS.map((p) => {
@@ -136,8 +137,8 @@ export function LiveTransitFlowGraphic({
 
   const pourPct = Math.min(1, completedM3 / Math.max(1, targetVolumeM3));
   const committedPct = Math.min(1, (completedM3 + activeM3) / Math.max(1, targetVolumeM3));
-  const monolithTop = 36;
-  const monolithHeight = 336;
+  const monolithTop = 34;
+  const monolithHeight = 376;
   const monolithBottom = monolithTop + monolithHeight;
   const pouredFillH = Math.max(completedM3 > 0 ? 4 : 0, pourPct * monolithHeight);
   const committedFillH = Math.max(activeM3 > 0 ? 6 : 0, committedPct * monolithHeight);
@@ -151,8 +152,8 @@ export function LiveTransitFlowGraphic({
         <div className="space-y-0.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-sm font-bold text-[#071936]">
-              Interactive Continuous Concrete Corridor · 10 RMX Plants → 5 Pump Bays → 21,000 m³
-              Monolith
+              Interactive Continuous Concrete Corridor · {RMX_PLANTS.length} RMX Plants →{' '}
+              {UNLOADING_POINTS.length} Pump Bays → {targetVolumeM3.toLocaleString()} m³ Monolith
             </h2>
             {hasFilter && (
               <button
@@ -198,10 +199,10 @@ export function LiveTransitFlowGraphic({
       <div className="relative bg-gradient-to-b from-[#06152d] via-[#081c3b] to-[#0b2349] px-3 sm:px-5 pt-5 pb-4 overflow-x-auto">
         <div className="min-w-[880px]">
           <svg
-            viewBox="0 0 1080 412"
+            viewBox="0 0 1080 444"
             className="w-full h-auto block select-none"
             role="img"
-            aria-label="Interactive concrete supply flow from 10 RMX batching plants to 5 unloading bays and continuous pour monolith"
+            aria-label={`Interactive concrete supply flow from ${RMX_PLANTS.length} RMX batching plants to ${UNLOADING_POINTS.length} unloading bays and continuous pour monolith`}
           >
             <defs>
               <linearGradient id="adaniCorridorGrad" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -248,10 +249,10 @@ export function LiveTransitFlowGraphic({
               fontFamily="JetBrains Mono, monospace"
               letterSpacing="0.06em"
             >
-              10 RMX PLANTS
+              {RMX_PLANTS.length} RMX PLANTS
             </text>
             <text
-              x="468"
+              x="475"
               y="12"
               textAnchor="middle"
               fill="#7da2d4"
@@ -272,7 +273,7 @@ export function LiveTransitFlowGraphic({
               fontFamily="JetBrains Mono, monospace"
               letterSpacing="0.06em"
             >
-              5 UNLOADING BAYS
+              {UNLOADING_POINTS.length} UNLOADING BAYS
             </text>
             <text
               x="1014"
@@ -288,20 +289,20 @@ export function LiveTransitFlowGraphic({
             </text>
 
             {/* Architectural Distance & SLA Reference Lines */}
-            {[295, 420, 545, 670].map((xPos, i) => (
+            {[310, 430, 550, 675].map((xPos, i) => (
               <g key={xPos}>
                 <line
                   x1={xPos}
                   y1={20}
                   x2={xPos}
-                  y2={384}
+                  y2={418}
                   stroke="#17305a"
                   strokeWidth="1"
                   strokeDasharray="3 5"
                 />
                 <text
                   x={xPos}
-                  y={399}
+                  y={434}
                   textAnchor="middle"
                   fill="#6482b0"
                   fontSize="9"
@@ -312,10 +313,10 @@ export function LiveTransitFlowGraphic({
               </g>
             ))}
 
-            {/* Splines: 10 RMX Plants -> 5 Unloading Bays */}
+            {/* Splines: 12 RMX Plants -> 5 Unloading Bays */}
             {RMX_PLANTS.map((plant, pIdx) => {
               const y1 = plantY(pIdx);
-              const targetPointIdx = Math.floor(pIdx / 2);
+              const targetPointIdx = getDefaultBayIndexForPlantIndex(pIdx);
               const targetPoint = UNLOADING_POINTS[targetPointIdx];
               const y2 = pointY(targetPointIdx);
               const pMetric = plantMetrics[pIdx];
@@ -327,7 +328,7 @@ export function LiveTransitFlowGraphic({
               return (
                 <path
                   key={`bg-${plant.id}`}
-                  d={`M 192 ${y1} C 365 ${y1}, 555 ${y2}, 735 ${y2}`}
+                  d={`M 216 ${y1} C 380 ${y1}, 555 ${y2}, 735 ${y2}`}
                   fill="none"
                   stroke={
                     pMetric.overdueCount > 0
@@ -366,7 +367,7 @@ export function LiveTransitFlowGraphic({
               );
             })}
 
-            {/* Stage 1: 10 RMX Plants */}
+            {/* Stage 1: 12 RMX Plants */}
             {RMX_PLANTS.map((plant, idx) => {
               const y = plantY(idx);
               const m = plantMetrics[idx];
@@ -380,11 +381,15 @@ export function LiveTransitFlowGraphic({
                   className="cursor-pointer"
                   opacity={dimmed ? 0.35 : 1}
                 >
+                  <title>
+                    {plant.id} · {plant.name}
+                    {plant.vendorCode ? ` (Vendor Code: ${plant.vendorCode})` : ''}
+                  </title>
                   <rect
                     x={12}
-                    y={y - 14}
-                    width={180}
-                    height={28}
+                    y={y - 13}
+                    width={204}
+                    height={26}
                     rx={5}
                     fill={selected ? '#133a75' : m.transitCount > 0 ? '#0d2b57' : '#091c3b'}
                     stroke={
@@ -401,38 +406,38 @@ export function LiveTransitFlowGraphic({
                   {/* Silo fill indicator */}
                   <rect
                     x={16}
-                    y={y + 9 - Math.max(2, Math.round(m.share * 18))}
+                    y={y + 8 - Math.max(2, Math.round(m.share * 16))}
                     width={4}
-                    height={Math.max(2, Math.round(m.share * 18))}
+                    height={Math.max(2, Math.round(m.share * 16))}
                     rx={1.5}
                     fill={m.transitCount > 0 ? '#38bdf8' : '#3d5c91'}
                   />
                   <text
-                    x={26}
+                    x={25}
                     y={y + 3.5}
                     fill="#ffffff"
-                    fontSize="10.5"
+                    fontSize="10"
                     fontWeight="700"
                     fontFamily="JetBrains Mono, monospace"
                   >
                     {plant.id}
                   </text>
                   <text
-                    x={73}
+                    x={70}
                     y={y + 3.5}
                     fill="#9db4d8"
-                    fontSize="9.5"
+                    fontSize="9"
                     fontFamily="DM Sans, sans-serif"
                   >
-                    {plant.name.slice(0, 14)}
+                    {plant.name.slice(0, 17)}
                   </text>
                   {m.transitCount > 0 ? (
                     <text
-                      x={183}
+                      x={208}
                       y={y + 3.5}
                       textAnchor="end"
                       fill={m.overdueCount > 0 ? '#fda4af' : '#38bdf8'}
-                      fontSize="10"
+                      fontSize="9.5"
                       fontWeight="700"
                       fontFamily="JetBrains Mono, monospace"
                     >
@@ -440,7 +445,7 @@ export function LiveTransitFlowGraphic({
                     </text>
                   ) : m.totalVol > 0 ? (
                     <text
-                      x={183}
+                      x={208}
                       y={y + 3.5}
                       textAnchor="end"
                       fill="#6482b0"
@@ -704,7 +709,7 @@ export function LiveTransitFlowGraphic({
                 0,
                 RMX_PLANTS.findIndex((p) => p.id === trip.plantId),
               );
-              const tIdx = Math.floor(pIdx / 2);
+              const tIdx = getDefaultBayIndexForPlantIndex(pIdx);
               const startY = plantY(pIdx);
               const endY = pointY(tIdx);
 
@@ -712,8 +717,8 @@ export function LiveTransitFlowGraphic({
               const progress = Math.min(0.92, Math.max(0.08, trip.slaRatio / 100));
               const [bx, by] = cubicPoint(
                 progress,
-                [210, startY],
-                [365, startY],
+                [232, startY],
+                [380, startY],
                 [555, endY],
                 [712, endY],
               );

@@ -1,7 +1,12 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowUpRight, Check, Copy, Link2, Search } from 'lucide-react';
-import { RMX_PLANTS, UNLOADING_POINTS } from '../constants/stations';
+import {
+  CONFIRMED_TM_NUMBERS,
+  normalizeTmId,
+  RMX_PLANTS,
+  UNLOADING_POINTS,
+} from '../constants/stations';
 import type { MixerRecord } from '../types/domain';
 
 interface FleetAndTeamViewProps {
@@ -14,9 +19,39 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
   const [fleetSearch, setFleetSearch] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const mergedMixers = useMemo(() => {
+    const byId = new Map<string, MixerRecord>();
+    for (const m of mixers) {
+      byId.set(m.tmId, m);
+    }
+    const list: MixerRecord[] = CONFIRMED_TM_NUMBERS.map((tmNumber) => {
+      const tmId = normalizeTmId(tmNumber);
+      const live = byId.get(tmId);
+      if (live) {
+        byId.delete(tmId);
+        return live;
+      }
+      return {
+        tmId,
+        tmNumber,
+        status: 'AVAILABLE',
+        activeTripId: '',
+        lastPlantId: '',
+        lastPointId: '',
+        totalTrips: 0,
+        totalVolumeM3: 0,
+        updatedAt: '',
+      };
+    });
+    for (const extra of byId.values()) {
+      list.push(extra);
+    }
+    return list;
+  }, [mixers]);
+
   const filteredMixers = useMemo(() => {
     const q = fleetSearch.trim().toLowerCase();
-    return mixers
+    return mergedMixers
       .filter((m) => {
         if (fleetFilter !== 'ALL' && m.status !== fleetFilter) return false;
         if (q && !m.tmNumber.toLowerCase().includes(q) && !m.tmId.toLowerCase().includes(q)) {
@@ -24,19 +59,29 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
         }
         return true;
       })
-      .sort((a, b) => b.totalVolumeM3 - a.totalVolumeM3);
-  }, [mixers, fleetFilter, fleetSearch]);
+      .sort((a, b) => {
+        const lockRank = (s: MixerRecord['status']) =>
+          s === 'IN_TRANSIT' ? 0 : s === 'ARRIVED' ? 1 : 2;
+        if (lockRank(a.status) !== lockRank(b.status)) {
+          return lockRank(a.status) - lockRank(b.status);
+        }
+        if (b.totalVolumeM3 !== a.totalVolumeM3) {
+          return b.totalVolumeM3 - a.totalVolumeM3;
+        }
+        return a.tmNumber.localeCompare(b.tmNumber);
+      });
+  }, [mergedMixers, fleetFilter, fleetSearch]);
 
   const counts = useMemo(() => {
     let available = 0;
     let inTransit = 0;
     let arrived = 0;
-    for (const m of mixers) {
+    for (const m of mergedMixers) {
       if (m.status === 'AVAILABLE') available += 1;
       else if (m.status === 'IN_TRANSIT') inTransit += 1;
       else if (m.status === 'ARRIVED') arrived += 1;
     }
-    const total = Math.max(1, mixers.length);
+    const total = Math.max(1, mergedMixers.length);
     return {
       available,
       inTransit,
@@ -45,7 +90,7 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
       inTransitPct: (inTransit / total) * 100,
       arrivedPct: (arrived / total) * 100,
     };
-  }, [mixers]);
+  }, [mergedMixers]);
 
   const handleCopyLink = async (stationId: string) => {
     const url = `${window.location.origin}${window.location.pathname}?station=${stationId}`;
@@ -79,7 +124,7 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
               <div className="flex items-center gap-1 p-1 bg-[#f3f6fb] rounded-md">
                 {(
                   [
-                    { id: 'ALL', label: `All (${mixers.length})` },
+                    { id: 'ALL', label: `All (${mergedMixers.length})` },
                     { id: 'AVAILABLE', label: `Available (${counts.available})` },
                     { id: 'IN_TRANSIT', label: `In Transit (${counts.inTransit})` },
                     { id: 'ARRIVED', label: `Unloading (${counts.arrived})` },
@@ -113,7 +158,7 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
             </div>
           </div>
 
-          {mixers.length > 0 && (
+          {mergedMixers.length > 0 && (
             <div className="space-y-1.5">
               <div className="w-full h-2.5 bg-[#eaf0f8] rounded-full overflow-hidden flex">
                 <motion.div
@@ -232,7 +277,9 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
 
         <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#dce4f0]">
           <div className="p-5 sm:p-6 space-y-3">
-            <h3 className="text-xs font-bold text-slate-500">10 RMX Dispatch Plants</h3>
+            <h3 className="text-xs font-bold text-slate-500">
+              {RMX_PLANTS.length} RMX Dispatch Plants
+            </h3>
             <div className="divide-y divide-[#eaf0f8]">
               {RMX_PLANTS.map((plant) => (
                 <div
@@ -241,7 +288,12 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
                 >
                   <div className="min-w-0">
                     <span className="font-mono font-bold text-[#071936]">{plant.id}</span>
-                    <span className="text-slate-600"> · {plant.name}</span>
+                    <span className="text-slate-700 font-medium"> · {plant.name}</span>
+                    {plant.vendorCode && (
+                      <span className="ml-1.5 font-mono text-[11px] text-slate-500">
+                        ({plant.vendorCode})
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button

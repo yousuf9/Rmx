@@ -11,6 +11,8 @@ import {
   DEFAULT_CAMPAIGN_CONFIG,
   getPlantById,
   getPointById,
+  RMX_PLANTS,
+  UNLOADING_POINTS,
 } from './constants/stations';
 import { subscribeLiveState } from './lib/api';
 import type {
@@ -151,7 +153,7 @@ function MixFlowWorkspace() {
       ? `${selectedPlantId} · ${getPlantById(selectedPlantId)?.name ?? ''}`
       : activeTab === 'receive'
         ? `${selectedPointId} · ${getPointById(selectedPointId)?.name ?? ''}`
-        : '10 RMX Plants · 5 Unloading Points';
+        : `${RMX_PLANTS.length} RMX Plants · ${UNLOADING_POINTS.length} Unloading Points`;
 
   return (
     <div className="min-h-screen bg-[#f3f6fb] text-[#071936] flex">

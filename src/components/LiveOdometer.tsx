@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AlertTriangle, Maximize2, Minimize2 } from 'lucide-react';
-import { formatDuration, formatShortTime } from '../constants/stations';
+import { formatDuration, formatShortTime, RMX_PLANTS, UNLOADING_POINTS } from '../constants/stations';
 import type { ProjectConfig, TripRecord } from '../types/domain';
 
 const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -407,7 +407,7 @@ export function WallboardOverlay({
                 Active Fleet Board ({activeTrips.length} Mixers Active)
               </span>
               <span className="font-mono text-xs text-blue-200/70 tabular-nums">
-                10 RMX Plants · 5 Unloading Bays
+                {RMX_PLANTS.length} RMX Plants · {UNLOADING_POINTS.length} Unloading Bays
               </span>
             </div>
             {activeTrips.length === 0 ? (

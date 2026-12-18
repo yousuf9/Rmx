@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertCircle, Check, CheckCircle2, Copy, Factory, Minus, Plus, Send, Trash2 } from 'lucide-react';
 import {
+  CONFIRMED_TM_NUMBERS,
   formatShortTime,
   getPlantById,
   normalizeTmId,
@@ -41,22 +42,56 @@ export function DispatcherView({
   const [lastReceipt, setLastReceipt] = useState<TripRecord | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
+  const [tmSeriesFilter, setTmSeriesFilter] = useState<'ALL' | 'AP39' | 'AP07' | 'TG' | 'TS08' | 'KA01'>('ALL');
+
   const activePlant = getPlantById(selectedPlantId) || RMX_PLANTS[0];
   const normalizedInputTm = normalizeTmId(tmNumber);
 
+  const mixerById = useMemo(() => {
+    const map = new Map<string, MixerRecord>();
+    for (const m of mixers) {
+      map.set(m.tmId, m);
+    }
+    return map;
+  }, [mixers]);
+
+  const confirmedFleetItems = useMemo(() => {
+    return CONFIRMED_TM_NUMBERS.map((plate) => {
+      const tmId = normalizeTmId(plate);
+      const live = mixerById.get(tmId);
+      return {
+        tmId,
+        tmNumber: plate,
+        status: live?.status ?? ('AVAILABLE' as const),
+        activeTripId: live?.activeTripId ?? '',
+        totalTrips: live?.totalTrips ?? 0,
+      };
+    });
+  }, [mixerById]);
+
   const matchingMixer = useMemo(() => {
     if (!normalizedInputTm) return null;
-    return mixers.find((m) => m.tmId === normalizedInputTm) ?? null;
-  }, [mixers, normalizedInputTm]);
+    return mixerById.get(normalizedInputTm) ?? null;
+  }, [mixerById, normalizedInputTm]);
 
   const isMixerLocked = Boolean(matchingMixer && matchingMixer.status !== 'AVAILABLE');
 
-  const availableMixers = useMemo(() => {
-    return mixers
-      .filter((m) => m.status === 'AVAILABLE')
-      .sort((a, b) => a.tmNumber.localeCompare(b.tmNumber))
-      .slice(0, 8);
-  }, [mixers]);
+  const filteredFleetOptions = useMemo(() => {
+    return confirmedFleetItems.filter((item) => {
+      if (tmSeriesFilter === 'AP39' && !item.tmNumber.startsWith('AP39')) return false;
+      if (tmSeriesFilter === 'AP07' && !item.tmNumber.startsWith('AP07')) return false;
+      if (tmSeriesFilter === 'TG' && !item.tmNumber.startsWith('TG')) return false;
+      if (tmSeriesFilter === 'TS08' && !item.tmNumber.startsWith('TS08')) return false;
+      if (tmSeriesFilter === 'KA01' && !item.tmNumber.startsWith('KA01')) return false;
+      if (normalizedInputTm && !item.tmId.includes(normalizedInputTm)) return false;
+      return true;
+    });
+  }, [confirmedFleetItems, tmSeriesFilter, normalizedInputTm]);
+
+  const availableConfirmedCount = useMemo(
+    () => confirmedFleetItems.filter((item) => item.status === 'AVAILABLE').length,
+    [confirmedFleetItems],
+  );
 
   const plantTrips = useMemo(() => {
     return trips
@@ -98,7 +133,7 @@ export function DispatcherView({
     if (isMixerLocked) return;
 
     if (normalizedInputTm.length < 2) {
-      setError('Enter a valid TM registration number (at least 2 characters, e.g. TM-01-4021).');
+      setError('Select or enter a valid TM registration number (e.g. AP39WF7188).');
       return;
     }
 
@@ -180,10 +215,10 @@ export function DispatcherView({
                 {activePlant.name}
               </h1>
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-blue-200/85">
-                <span>{activePlant.zone}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">
-                  {activePlant.capacityM3PerHr} m³/hr capacity
+                <span className="font-mono">
+                  {activePlant.vendorCode
+                    ? `Vendor Code: ${activePlant.vendorCode}`
+                    : 'Confirmed Trading Plant'}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono text-white font-semibold tabular-nums">
@@ -199,17 +234,18 @@ export function DispatcherView({
                     htmlFor="plant-switch"
                     className="block text-[11px] font-medium text-blue-200/80 mb-1"
                   >
-                    RMX Plant
+                    RMX Plant ({RMX_PLANTS.length} Confirmed)
                   </label>
                   <select
                     id="plant-switch"
                     value={activePlant.id}
                     onChange={(e) => onSelectPlant(e.target.value)}
-                    className="min-h-[40px] px-3 py-1.5 text-xs font-medium bg-[#0b2349]/90 border border-white/20 rounded-md text-white focus:outline-none focus:border-sky-300"
+                    className="min-h-[40px] max-w-[280px] px-3 py-1.5 text-xs font-medium bg-[#0b2349]/90 border border-white/20 rounded-md text-white focus:outline-none focus:border-sky-300"
                   >
                     {RMX_PLANTS.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.id} · {p.name}
+                        {p.vendorCode ? ` (${p.vendorCode})` : ''}
                       </option>
                     ))}
                   </select>
@@ -311,34 +347,71 @@ export function DispatcherView({
         {/* Tactile Dispatch Capture Form */}
         <section className="bg-white border border-[#dce4f0] rounded-lg p-5 sm:p-6 shadow-2xs">
           <form onSubmit={handleDispatch} className="space-y-6">
-            {/* TM Registration Plate Input */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
+            {/* TM Registration Plate Input + Confirmed Fleet Selector */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label htmlFor="tm-number" className="text-sm font-bold text-[#071936]">
                   TM Registration Number
                 </label>
-                {matchingMixer && matchingMixer.status === 'AVAILABLE' && (
+                {matchingMixer && matchingMixer.status === 'AVAILABLE' ? (
                   <span className="text-xs font-semibold text-emerald-700">
                     Available · {matchingMixer.totalTrips} prior{' '}
                     {matchingMixer.totalTrips === 1 ? 'trip' : 'trips'}
                   </span>
+                ) : (
+                  <span className="font-mono text-[11.5px] text-slate-500 tabular-nums">
+                    {availableConfirmedCount} / {CONFIRMED_TM_NUMBERS.length} confirmed TMs ready
+                  </span>
                 )}
               </div>
 
-              <input
-                id="tm-number"
-                type="text"
-                required
-                autoComplete="off"
-                placeholder="TM-01-4021"
-                value={tmNumber}
-                onChange={(e) => {
-                  setTmNumber(e.target.value.toUpperCase());
-                  setError(null);
-                }}
-                maxLength={24}
-                className="w-full min-h-[54px] px-4 py-3 font-mono text-xl font-bold tracking-[0.06em] bg-[#f7f9fc] border border-[#c6d4e8] rounded-md text-[#071936] placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#0b74b0] uppercase"
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <input
+                  id="tm-number"
+                  type="text"
+                  required
+                  autoComplete="off"
+                  placeholder="Type or select TM (e.g. AP39WF7188)"
+                  value={tmNumber}
+                  onChange={(e) => {
+                    setTmNumber(e.target.value.toUpperCase());
+                    setError(null);
+                  }}
+                  maxLength={24}
+                  className="sm:col-span-7 min-h-[52px] px-4 py-3 font-mono text-lg sm:text-xl font-bold tracking-[0.05em] bg-[#f7f9fc] border border-[#c6d4e8] rounded-md text-[#071936] placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#0b74b0] uppercase"
+                />
+
+                <select
+                  aria-label="Select confirmed TM registration number"
+                  value={
+                    CONFIRMED_TM_NUMBERS.includes(tmNumber.trim().toUpperCase())
+                      ? tmNumber.trim().toUpperCase()
+                      : ''
+                  }
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    setTmNumber(e.target.value);
+                    setError(null);
+                  }}
+                  className="sm:col-span-5 min-h-[52px] px-3 py-2.5 font-mono text-xs font-semibold bg-white border border-[#c6d4e8] rounded-md text-[#071936] focus:outline-none focus:border-[#0b74b0]"
+                >
+                  <option value="">Select TM ({CONFIRMED_TM_NUMBERS.length} Confirmed)</option>
+                  {confirmedFleetItems.map((item) => (
+                    <option
+                      key={item.tmId}
+                      value={item.tmNumber}
+                      disabled={item.status !== 'AVAILABLE'}
+                    >
+                      {item.tmNumber}
+                      {item.status === 'IN_TRANSIT'
+                        ? ' — In Transit'
+                        : item.status === 'ARRIVED'
+                          ? ' — Unloading'
+                          : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
               {isMixerLocked && matchingMixer && (
                 <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-md flex items-start gap-2.5 text-xs text-rose-950">
@@ -355,26 +428,81 @@ export function DispatcherView({
                 </div>
               )}
 
-              {availableMixers.length > 0 && (
-                <div className="pt-1.5 space-y-2">
-                  <div className="text-xs text-slate-500">Quick-select available fleet mixers:</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {availableMixers.map((m) => (
+              <div className="p-3 bg-[#f7f9fc] border border-[#dce4f0] rounded-md space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(['ALL', 'AP39', 'AP07', 'TG', 'TS08', 'KA01'] as const).map((series) => (
                       <button
-                        key={m.tmId}
+                        key={series}
                         type="button"
-                        onClick={() => {
-                          setTmNumber(m.tmNumber);
-                          setError(null);
-                        }}
-                        className="min-h-[38px] px-3 py-1 font-mono text-xs font-semibold text-[#071936] bg-[#f3f6fb] border border-[#dce4f0] hover:border-[#0b74b0] hover:text-[#0b74b0] rounded-md transition-colors cursor-pointer"
+                        onClick={() => setTmSeriesFilter(series)}
+                        className={`px-2.5 py-1 font-mono text-[11px] font-semibold rounded-[5px] transition-colors cursor-pointer ${
+                          tmSeriesFilter === series
+                            ? 'bg-[#071936] text-white'
+                            : 'bg-white text-slate-600 border border-[#dce4f0] hover:border-[#0b74b0]'
+                        }`}
                       >
-                        {m.tmNumber}
+                        {series === 'ALL' ? `All (${CONFIRMED_TM_NUMBERS.length})` : series}
                       </button>
                     ))}
                   </div>
+                  {tmNumber && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTmNumber('');
+                        setError(null);
+                      }}
+                      className="text-[11px] font-semibold text-[#0b74b0] hover:text-[#071936] cursor-pointer"
+                    >
+                      Show all TMs
+                    </button>
+                  )}
                 </div>
-              )}
+
+                {filteredFleetOptions.length === 0 ? (
+                  <div className="py-3 text-center text-xs text-slate-500">
+                    No confirmed TM matching &ldquo;{tmNumber}&rdquo; in this series — you can still
+                    dispatch a custom TM registration number directly.
+                  </div>
+                ) : (
+                  <div className="max-h-[184px] overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-1.5 pr-0.5">
+                    {filteredFleetOptions.map((item) => {
+                      const isSelected = normalizedInputTm === item.tmId;
+                      const locked = item.status !== 'AVAILABLE';
+                      return (
+                        <button
+                          key={item.tmId}
+                          type="button"
+                          disabled={locked}
+                          onClick={() => {
+                            setTmNumber(item.tmNumber);
+                            setError(null);
+                          }}
+                          className={`min-h-[36px] px-2.5 py-1.5 font-mono text-xs font-semibold rounded-md border text-left flex items-center justify-between gap-1.5 transition-colors ${
+                            locked
+                              ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                              : isSelected
+                                ? 'bg-[#071936] border-[#071936] text-white cursor-pointer'
+                                : 'bg-white border-[#dce4f0] text-[#071936] hover:border-[#0b74b0] hover:text-[#0b74b0] cursor-pointer'
+                          }`}
+                        >
+                          <span className="truncate">{item.tmNumber}</span>
+                          {locked && (
+                            <span
+                              className={`text-[9.5px] font-sans font-bold shrink-0 ${
+                                item.status === 'IN_TRANSIT' ? 'text-[#0b74b0]' : 'text-[#75479c]'
+                              }`}
+                            >
+                              {item.status === 'IN_TRANSIT' ? 'EN ROUTE' : 'AT BAY'}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Drum Load Volume Presets + Stepper */}

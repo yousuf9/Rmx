@@ -5,6 +5,7 @@ import {
   formatDuration,
   formatShortTime,
   getPointById,
+  RMX_PLANTS,
   UNLOADING_POINTS,
 } from '../constants/stations';
 import { acknowledgeArrival, completeUnloading, deleteTrip } from '../lib/api';
@@ -303,7 +304,7 @@ export function ReceiverView({
                   setSearchTm(e.target.value.toUpperCase());
                   setSelectedInboundId(null);
                 }}
-                placeholder="Search TM plate (e.g. 4021)..."
+                placeholder="Search TM plate (e.g. AP39WF7188 or 7188)..."
                 className="w-full min-h-[50px] pl-10 pr-4 py-2.5 font-mono text-base font-bold bg-[#f7f9fc] border border-[#c6d4e8] rounded-md text-[#071936] placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#0b74b0] uppercase"
               />
             </div>
@@ -587,7 +588,7 @@ export function ReceiverView({
                     <strong className="font-mono text-[#071936]">
                       {selectedArrivedTrip.tmNumber}
                     </strong>{' '}
-                    so any of the 10 RMX plants can dispatch it again.
+                    so any of the {RMX_PLANTS.length} RMX plants can dispatch it again.
                   </p>
 
                   <motion.button
