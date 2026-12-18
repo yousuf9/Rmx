@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, CheckCircle2, MapPin, Search, Trash2, Truck } from 'lucide-react';
 import {
-  formatDuration,
   formatShortTime,
   getPointById,
   RMX_PLANTS,
@@ -10,6 +9,7 @@ import {
 } from '../constants/stations';
 import { acknowledgeArrival, completeUnloading, deleteTrip } from '../lib/api';
 import type { ProjectConfig, TripRecord } from '../types/domain';
+import { LiveElapsedTimer } from './LiveTimers';
 
 interface ReceiverViewProps {
   selectedPointId: string;
@@ -33,13 +33,13 @@ export function ReceiverView({
   const [searchTm, setSearchTm] = useState('');
   const [selectedInboundId, setSelectedInboundId] = useState<string | null>(null);
   const [selectedArrivedId, setSelectedArrivedId] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [slaTickMs, setSlaTickMs] = useState(() => Date.now());
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    const timer = window.setInterval(() => setSlaTickMs(Date.now()), 10_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -320,7 +320,7 @@ export function ReceiverView({
             ) : (
               inboundTrips.map((trip) => {
                 const dispatchMs = Date.parse(trip.dispatchedAt);
-                const elapsedMs = Math.max(0, nowMs - dispatchMs);
+                const elapsedMs = Math.max(0, slaTickMs - dispatchMs);
                 const isOverdue = elapsedMs >= overdueMs;
                 const isSelected = selectedInboundTrip?.id === trip.id;
 
@@ -380,7 +380,7 @@ export function ReceiverView({
                                 : 'text-[#071936]'
                           }`}
                         >
-                          {formatDuration(elapsedMs)}
+                          <LiveElapsedTimer sinceMs={dispatchMs} />
                         </div>
                         <div
                           className={`text-[11px] ${
@@ -510,8 +510,9 @@ export function ReceiverView({
             <>
               <div className="divide-y divide-[#eaf0f8]">
                 {arrivedAtPoint.map((trip) => {
-                  const arrivedMs = trip.arrivedAt ? Date.parse(trip.arrivedAt) : nowMs;
-                  const onSiteMs = Math.max(0, nowMs - arrivedMs);
+                  const arrivedMs = trip.arrivedAt
+                    ? Date.parse(trip.arrivedAt)
+                    : Date.parse(trip.dispatchedAt);
                   const isSelected = selectedArrivedTrip?.id === trip.id;
 
                   return (
@@ -547,7 +548,7 @@ export function ReceiverView({
 
                         <div className="text-right shrink-0">
                           <div className="font-mono text-sm font-bold text-[#75479c] tabular-nums">
-                            {formatDuration(onSiteMs)}
+                            <LiveElapsedTimer sinceMs={arrivedMs} />
                           </div>
                           <div className="text-[11px] text-slate-500">Bay stopwatch</div>
                         </div>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowUpRight, Check, Copy, Link2, Search } from 'lucide-react';
 import {
@@ -17,7 +17,12 @@ interface FleetAndTeamViewProps {
 export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProps) {
   const [fleetFilter, setFleetFilter] = useState<'ALL' | 'AVAILABLE' | 'IN_TRANSIT' | 'ARRIVED'>('ALL');
   const [fleetSearch, setFleetSearch] = useState('');
+  const [visibleFleetLimit, setVisibleFleetLimit] = useState(60);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setVisibleFleetLimit(60);
+  }, [fleetFilter, fleetSearch]);
 
   const mergedMixers = useMemo(() => {
     const byId = new Map<string, MixerRecord>();
@@ -213,7 +218,7 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#eaf0f8]">
-                {filteredMixers.map((mixer) => (
+                {filteredMixers.slice(0, visibleFleetLimit).map((mixer) => (
                   <tr key={mixer.tmId} className="hover:bg-[#f7faff] transition-colors">
                     <td className="py-3 px-5 font-mono font-bold text-[#071936]">
                       {mixer.tmNumber}
@@ -254,6 +259,29 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
                 ))}
               </tbody>
             </table>
+            {filteredMixers.length > visibleFleetLimit && (
+              <div className="px-5 py-3.5 border-t border-[#eaf0f8] bg-[#f7f9fc] flex flex-wrap items-center justify-between gap-3 text-xs">
+                <span className="text-slate-600 font-mono tabular-nums">
+                  Showing {visibleFleetLimit} of {filteredMixers.length} transit mixers
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleFleetLimit((prev) => prev + 60)}
+                    className="min-h-[34px] px-3.5 py-1.5 font-semibold text-[#071936] bg-white border border-[#c6d4e8] hover:border-[#0b74b0] rounded-md cursor-pointer"
+                  >
+                    Show 60 More ({filteredMixers.length - visibleFleetLimit} remaining)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleFleetLimit(filteredMixers.length)}
+                    className="min-h-[34px] px-3 py-1.5 font-semibold text-[#0b74b0] hover:text-[#071936] cursor-pointer"
+                  >
+                    Show All
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>

@@ -205,12 +205,24 @@ export function formatTmNumber(raw: string): string {
   return raw.trim().toUpperCase().replace(/\s+/g, '-').slice(0, 24);
 }
 
+const TRIP_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
 export function generateTripCode(): string {
   const now = new Date();
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
-  const rand = Math.floor(1000 + Math.random() * 9000);
-  return `TRP-${hh}${mm}-${rand}`;
+
+  let suffix = '';
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(6);
+    globalThis.crypto.getRandomValues(bytes);
+    for (let i = 0; i < bytes.length; i += 1) {
+      suffix += TRIP_CODE_ALPHABET[bytes[i] % TRIP_CODE_ALPHABET.length];
+    }
+  } else {
+    suffix = Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, 'X');
+  }
+  return `TRP-${hh}${mm}-${suffix}`;
 }
 
 export function formatDuration(ms: number): string {

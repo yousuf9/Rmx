@@ -38,6 +38,7 @@ import {
 } from '../lib/api';
 import type { LiveAppState, ProjectConfig, TripRecord } from '../types/domain';
 import { LiveOdometer, WallboardOverlay, WallboardTriggerButton } from './LiveOdometer';
+import { LiveClock, LiveElapsedTimer } from './LiveTimers';
 import { LiveTransitFlowGraphic } from './LiveTransitFlowGraphic';
 
 interface ControlTowerViewProps {
@@ -65,11 +66,12 @@ export function ControlTowerView({
   onNavigateTab,
   onSyncState,
 }: ControlTowerViewProps) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [slaTickMs, setSlaTickMs] = useState(() => Date.now());
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [plantFilter, setPlantFilter] = useState<string>('ALL');
   const [pointFilter, setPointFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [visibleTripLimit, setVisibleTripLimit] = useState(50);
   const [wallboardOpen, setWallboardOpen] = useState(false);
 
   const [seeding, setSeeding] = useState(false);
@@ -96,10 +98,14 @@ export function ControlTowerView({
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
+      setSlaTickMs(Date.now());
+    }, 10_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    setVisibleTripLimit(50);
+  }, [statusFilter, plantFilter, pointFilter, searchQuery]);
 
   useEffect(() => {
     setDraftName(config.projectName);
@@ -112,21 +118,22 @@ export function ControlTowerView({
   const overdueMs = config.overdueMinutes * 60_000;
 
   const enrichedTrips = useMemo(() => {
+    const effectiveNowMs = Math.max(slaTickMs, Date.now());
     return trips.map((trip) => {
-      const dispatchMs = parseIsoMs(trip.dispatchedAt) ?? nowMs;
+      const dispatchMs = parseIsoMs(trip.dispatchedAt) ?? effectiveNowMs;
       const arrivedMs = parseIsoMs(trip.arrivedAt);
       const completedMs = parseIsoMs(trip.completedAt);
 
       let transitMs = 0;
       if (trip.status === 'IN_TRANSIT') {
-        transitMs = Math.max(0, nowMs - dispatchMs);
+        transitMs = Math.max(0, effectiveNowMs - dispatchMs);
       } else if (arrivedMs !== null) {
         transitMs = Math.max(0, arrivedMs - dispatchMs);
       }
 
       let unloadingMs = 0;
       if (trip.status === 'ARRIVED' && arrivedMs !== null) {
-        unloadingMs = Math.max(0, nowMs - arrivedMs);
+        unloadingMs = Math.max(0, effectiveNowMs - arrivedMs);
       } else if (trip.status === 'COMPLETED' && arrivedMs !== null && completedMs !== null) {
         unloadingMs = Math.max(0, completedMs - arrivedMs);
       }
@@ -139,6 +146,7 @@ export function ControlTowerView({
       return {
         ...trip,
         dispatchMs,
+        arrivedMs,
         transitMs,
         unloadingMs,
         isOverdue,
@@ -147,7 +155,7 @@ export function ControlTowerView({
         slaRatio,
       };
     });
-  }, [trips, nowMs, warningMs, overdueMs]);
+  }, [trips, slaTickMs, warningMs, overdueMs]);
 
   const metrics = useMemo(() => {
     let completedM3 = 0;
@@ -224,12 +232,17 @@ export function ControlTowerView({
       });
   }, [enrichedTrips, statusFilter, plantFilter, pointFilter, searchQuery]);
 
+  const visibleTrips = useMemo(
+    () => filteredTrips.slice(0, visibleTripLimit),
+    [filteredTrips, visibleTripLimit],
+  );
+
   const plantStats = useMemo(() => {
     const rows = RMX_PLANTS.map((plant) => {
       let dispatchedTrips = 0;
       let inTransit = 0;
       let totalM3 = 0;
-      for (const t of enrichedTrips) {
+      for (const t of trips) {
         if (t.plantId === plant.id) {
           dispatchedTrips += 1;
           totalM3 += t.quantityM3;
@@ -240,14 +253,14 @@ export function ControlTowerView({
     });
     const maxM3 = Math.max(1, ...rows.map((r) => r.totalM3));
     return rows.map((r) => ({ ...r, sharePct: (r.totalM3 / maxM3) * 100 }));
-  }, [enrichedTrips]);
+  }, [trips]);
 
   const pointStats = useMemo(() => {
     return UNLOADING_POINTS.map((point) => {
       let unloadingNow = 0;
       let completedTrips = 0;
       let receivedM3 = 0;
-      for (const t of enrichedTrips) {
+      for (const t of trips) {
         if (t.unloadingPointId === point.id) {
           if (t.status === 'ARRIVED') unloadingNow += 1;
           if (t.status === 'COMPLETED') {
@@ -258,7 +271,7 @@ export function ControlTowerView({
       }
       return { ...point, unloadingNow, completedTrips, receivedM3 };
     });
-  }, [enrichedTrips]);
+  }, [trips]);
 
   const issueLists = useMemo(() => {
     const overdue = enrichedTrips
@@ -276,17 +289,25 @@ export function ControlTowerView({
     };
   }, [enrichedTrips, pointStats]);
 
+  const overdueTripIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of enrichedTrips) {
+      if (t.isOverdue) ids.add(t.id);
+    }
+    return ids;
+  }, [enrichedTrips]);
+
   const liveActivityFeed = useMemo(() => {
     type ActivityEvent = {
       key: string;
-      trip: (typeof enrichedTrips)[number];
+      trip: TripRecord;
       kind: 'DISPATCHED' | 'ARRIVED' | 'COMPLETED';
       atMs: number;
       headline: string;
       detail: string;
     };
     const events: ActivityEvent[] = [];
-    for (const trip of enrichedTrips) {
+    for (const trip of trips) {
       const dispMs = parseIsoMs(trip.dispatchedAt);
       if (dispMs !== null) {
         events.push({
@@ -322,7 +343,7 @@ export function ControlTowerView({
       }
     }
     return events.sort((a, b) => b.atMs - a.atMs).slice(0, 14);
-  }, [enrichedTrips]);
+  }, [trips]);
 
   const handleRevealContact = async (tripId: string) => {
     if (contactCache[tripId] !== undefined) return;
@@ -538,9 +559,7 @@ export function ControlTowerView({
                   <span>{streamConnected ? 'Shared Live Sync' : 'Reconnecting'}</span>
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="font-mono text-sky-300 tabular-nums font-medium">
-                  {formatShortTime(new Date(nowMs))}
-                </span>
+                <LiveClock className="font-mono text-sky-300 tabular-nums font-medium" />
                 <span aria-hidden="true">·</span>
                 <span>Transit SLA {config.overdueMinutes} min</span>
                 <span aria-hidden="true">·</span>
@@ -902,9 +921,10 @@ export function ControlTowerView({
                             {trip.plantId}
                           </span>{' '}
                           · {trip.quantityM3.toFixed(1)} m³ · Elapsed{' '}
-                          <span className="font-mono font-bold text-[#bd3861] tabular-nums">
-                            {formatDuration(trip.transitMs)}
-                          </span>
+                          <LiveElapsedTimer
+                            sinceMs={trip.dispatchMs}
+                            className="font-mono font-bold text-[#bd3861] tabular-nums"
+                          />
                         </div>
                       </div>
 
@@ -988,9 +1008,10 @@ export function ControlTowerView({
                       <div className="text-xs text-slate-600 mt-0.5">
                         <span className="font-mono">{trip.plantId}</span> ·{' '}
                         {trip.quantityM3.toFixed(1)} m³ · Elapsed{' '}
-                        <span className="font-mono tabular-nums">
-                          {formatDuration(trip.transitMs)}
-                        </span>
+                        <LiveElapsedTimer
+                          sinceMs={trip.dispatchMs}
+                          className="font-mono tabular-nums"
+                        />
                       </div>
                     </div>
                     <button
@@ -1065,7 +1086,7 @@ export function ControlTowerView({
             <div className="divide-y divide-[#eaf0f8] max-h-[380px] overflow-y-auto">
               <AnimatePresence initial={false}>
                 {liveActivityFeed.map((ev) => {
-                  const ageMin = Math.max(0, Math.floor((nowMs - ev.atMs) / 60_000));
+                  const ageMin = Math.max(0, Math.floor((slaTickMs - ev.atMs) / 60_000));
                   const ageLabel =
                     ageMin === 0 ? 'Just now' : ageMin < 60 ? `${ageMin}m ago` : `${Math.floor(ageMin / 60)}h ago`;
 
@@ -1085,7 +1106,7 @@ export function ControlTowerView({
                               ? 'bg-emerald-50 text-emerald-700'
                               : ev.kind === 'ARRIVED'
                                 ? 'bg-purple-50 text-[#75479c]'
-                                : ev.trip.isOverdue
+                                : overdueTripIds.has(ev.trip.id)
                                   ? 'bg-rose-50 text-[#bd3861]'
                                   : 'bg-sky-50 text-[#0b74b0]'
                           }`}
@@ -1266,7 +1287,7 @@ export function ControlTowerView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#eaf0f8] text-[13.5px]">
-                {filteredTrips.map((trip) => {
+                {visibleTrips.map((trip) => {
                   const cachedContact = contactCache[trip.id];
                   const dispatchDate = new Date(trip.dispatchMs);
                   const completedDate = trip.completedAt ? new Date(trip.completedAt) : null;
@@ -1317,7 +1338,12 @@ export function ControlTowerView({
                               Unloading On Site
                             </span>
                             <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                              Bay time {formatDuration(trip.unloadingMs)}
+                              Bay time{' '}
+                              {trip.arrivedMs ? (
+                                <LiveElapsedTimer sinceMs={trip.arrivedMs} />
+                              ) : (
+                                formatDuration(trip.unloadingMs)
+                              )}
                             </div>
                           </div>
                         ) : (
@@ -1363,7 +1389,11 @@ export function ControlTowerView({
                                   : 'text-[#071936]'
                             }`}
                           >
-                            {formatDuration(trip.transitMs)}
+                            {trip.status === 'IN_TRANSIT' ? (
+                              <LiveElapsedTimer sinceMs={trip.dispatchMs} />
+                            ) : (
+                              formatDuration(trip.transitMs)
+                            )}
                           </div>
                           <div className="w-full h-[3px] bg-slate-200/80 rounded-full overflow-hidden">
                             <div
@@ -1479,6 +1509,29 @@ export function ControlTowerView({
                 })}
               </tbody>
             </table>
+            {filteredTrips.length > visibleTrips.length && (
+              <div className="px-5 py-3.5 border-t border-[#eaf0f8] bg-[#f7f9fc] flex flex-wrap items-center justify-between gap-3 text-xs">
+                <span className="text-slate-600 font-mono tabular-nums">
+                  Showing {visibleTrips.length} of {filteredTrips.length} trips
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleTripLimit((prev) => prev + 50)}
+                    className="min-h-[34px] px-3.5 py-1.5 font-semibold text-[#071936] bg-white border border-[#c6d4e8] hover:border-[#0b74b0] rounded-md cursor-pointer"
+                  >
+                    Show 50 More ({filteredTrips.length - visibleTrips.length} remaining)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleTripLimit(filteredTrips.length)}
+                    className="min-h-[34px] px-3 py-1.5 font-semibold text-[#0b74b0] hover:text-[#071936] cursor-pointer"
+                  >
+                    Show All
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -1857,7 +1910,6 @@ export function ControlTowerView({
         open={wallboardOpen}
         onClose={() => setWallboardOpen(false)}
         config={config}
-        nowMs={nowMs}
         streamConnected={streamConnected}
         metrics={metrics}
         activeTrips={enrichedTrips

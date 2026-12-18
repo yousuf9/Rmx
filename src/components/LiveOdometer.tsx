@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AlertTriangle, Maximize2, Minimize2 } from 'lucide-react';
-import { formatDuration, formatShortTime, RMX_PLANTS, UNLOADING_POINTS } from '../constants/stations';
+import { RMX_PLANTS, UNLOADING_POINTS } from '../constants/stations';
 import type { ProjectConfig, TripRecord } from '../types/domain';
+import { LiveClock, LiveElapsedTimer } from './LiveTimers';
 
 const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 const HERO_IMAGE_PATH = '/src/assets/images/adani_pour_hero_1796709447164.jpg';
@@ -139,7 +140,6 @@ interface WallboardOverlayProps {
   open: boolean;
   onClose: () => void;
   config: ProjectConfig;
-  nowMs: number;
   streamConnected: boolean;
   metrics: {
     completedM3: number;
@@ -157,6 +157,8 @@ interface WallboardOverlayProps {
   };
   activeTrips: Array<
     TripRecord & {
+      dispatchMs: number;
+      arrivedMs: number | null;
       transitMs: number;
       unloadingMs: number;
       isOverdue: boolean;
@@ -170,7 +172,6 @@ export function WallboardOverlay({
   open,
   onClose,
   config,
-  nowMs,
   streamConnected,
   metrics,
   activeTrips,
@@ -241,7 +242,7 @@ export function WallboardOverlay({
               />
               <span>{streamConnected ? 'Live Stream' : 'Reconnecting'}</span>
               <span className="text-blue-400/40">·</span>
-              <span className="text-white tabular-nums">{formatShortTime(new Date(nowMs))}</span>
+              <LiveClock className="text-white tabular-nums" />
             </div>
 
             <button
@@ -447,7 +448,11 @@ export function WallboardOverlay({
                               : 'text-white'
                         }`}
                       >
-                        {formatDuration(t.status === 'ARRIVED' ? t.unloadingMs : t.transitMs)}
+                        <LiveElapsedTimer
+                          sinceMs={
+                            t.status === 'ARRIVED' ? (t.arrivedMs ?? t.dispatchMs) : t.dispatchMs
+                          }
+                        />
                       </div>
                       <div className="text-[11px] font-semibold">
                         {t.isOverdue ? (

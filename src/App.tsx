@@ -46,20 +46,36 @@ const NAV_ITEMS: Array<{ id: ActiveTab; label: string; shortLabel: string; icon:
   { id: 'fleet', label: 'Fleet & Links', shortLabel: 'Fleet', icon: Truck },
 ];
 
+function safeStorageGet(key: string): string {
+  try {
+    return window.localStorage.getItem(key) || '';
+  } catch {
+    return '';
+  }
+}
+
+function safeStorageSet(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota or private-mode access errors
+  }
+}
+
 function MixFlowWorkspace() {
   const urlStation = parseUrlStation();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(
-    () => urlStation?.tab || (window.localStorage.getItem('mixflow_tab') as ActiveTab) || 'control-tower',
+    () => urlStation?.tab || (safeStorageGet('mixflow_tab') as ActiveTab) || 'control-tower',
   );
   const [selectedPlantId, setSelectedPlantId] = useState<string>(
-    () => urlStation?.plantId || window.localStorage.getItem('mixflow_plant') || 'RMX-01',
+    () => urlStation?.plantId || safeStorageGet('mixflow_plant') || 'RMX-01',
   );
   const [selectedPointId, setSelectedPointId] = useState<string>(
-    () => urlStation?.pointId || window.localStorage.getItem('mixflow_point') || 'UP-01',
+    () => urlStation?.pointId || safeStorageGet('mixflow_point') || 'UP-01',
   );
   const [operatorName, setOperatorName] = useState<string>(
-    () => window.localStorage.getItem('mixflow_operator') || '',
+    () => safeStorageGet('mixflow_operator'),
   );
   const [stationLockedByUrl, setStationLockedByUrl] = useState<boolean>(
     () => Boolean(urlStation?.locked),
@@ -78,20 +94,20 @@ function MixFlowWorkspace() {
 
   useEffect(() => {
     if (!stationLockedByUrl) {
-      window.localStorage.setItem('mixflow_tab', activeTab);
+      safeStorageSet('mixflow_tab', activeTab);
     }
   }, [activeTab, stationLockedByUrl]);
 
   useEffect(() => {
-    window.localStorage.setItem('mixflow_plant', selectedPlantId);
+    safeStorageSet('mixflow_plant', selectedPlantId);
   }, [selectedPlantId]);
 
   useEffect(() => {
-    window.localStorage.setItem('mixflow_point', selectedPointId);
+    safeStorageSet('mixflow_point', selectedPointId);
   }, [selectedPointId]);
 
   useEffect(() => {
-    window.localStorage.setItem('mixflow_operator', operatorName);
+    safeStorageSet('mixflow_operator', operatorName);
   }, [operatorName]);
 
   const applyLiveState = (next: LiveAppState) => {
@@ -371,6 +387,16 @@ function MixFlowWorkspace() {
         </div>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-10 max-w-[1440px] w-full mx-auto">
+          {!loading && !streamConnected && (
+            <div className="mb-4 px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-md flex items-center justify-between gap-3 text-xs text-amber-950">
+              <div className="flex items-center gap-2 font-medium">
+                <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+                <span>
+                  Reconnecting to shared live sync — showing latest cached pour data in the meantime.
+                </span>
+              </div>
+            </div>
+          )}
           <AnimatePresence mode="wait">
             <motion.div
               key={activeTab}

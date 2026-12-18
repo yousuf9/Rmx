@@ -23,12 +23,12 @@ export class ErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let message = error.message || 'An unexpected error occurred.';
+    let message = error?.message || 'An unexpected error occurred.';
     let isPermissionError = false;
     let isQuotaError = false;
 
     try {
-      const parsed = JSON.parse(error.message) as { error?: string; operationType?: string; path?: string };
+      const parsed = JSON.parse(message) as { error?: string; operationType?: string; path?: string };
       if (parsed && typeof parsed.error === 'string') {
         message = parsed.error;
         if (parsed.error.toLowerCase().includes('permission') || parsed.error.toLowerCase().includes('insufficient')) {

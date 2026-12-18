@@ -136,7 +136,7 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /trips/{tripId} {
       allow get: if isValidId(tripId) && (resource == null || existing().status in ['IN_TRANSIT', 'ARRIVED', 'COMPLETED']);
-      allow list: if request.query.limit != null && request.query.limit <= 500;
+      allow list: if request.query.limit != null && request.query.limit <= 1000;
 
       allow create: if isValidId(tripId) &&
         isValidTrip(incoming()) &&

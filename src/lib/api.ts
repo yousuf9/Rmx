@@ -144,19 +144,24 @@ function mapMixerDoc(id: string, data: DocumentData): MixerRecord {
   };
 }
 
-function isFirestoreSystemError(err: unknown): boolean {
+function isFatalFirestoreError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const code = (err as { code?: string }).code;
-  const message = (err as { message?: string }).message || '';
+  const message = ((err as { message?: string }).message || '').toLowerCase();
   return (
     code === 'permission-denied' ||
     code === 'unauthenticated' ||
-    code === 'failed-precondition' ||
     code === 'resource-exhausted' ||
-    message.toLowerCase().includes('permission') ||
-    message.toLowerCase().includes('insufficient') ||
-    message.toLowerCase().includes('quota')
+    message.includes('permission') ||
+    message.includes('insufficient') ||
+    message.includes('quota')
   );
+}
+
+function isContentionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { code?: string }).code;
+  return code === 'aborted' || code === 'failed-precondition';
 }
 
 export async function fetchInitialState(): Promise<LiveAppState> {
@@ -173,7 +178,7 @@ export async function fetchInitialState(): Promise<LiveAppState> {
 
   try {
     const tripsSnap = await getDocs(
-      query(collection(db, TRIPS_COLLECTION), orderBy('dispatchedAt', 'desc'), limit(500)),
+      query(collection(db, TRIPS_COLLECTION), orderBy('dispatchedAt', 'desc'), limit(1000)),
     );
     trips = tripsSnap.docs.map((d) => mapTripDoc(d.id, d.data()));
   } catch (error) {
@@ -199,6 +204,11 @@ export function subscribeLiveState(
   onStatusChange?: (connected: boolean) => void,
   onError?: (error: Error) => void,
 ): () => void {
+  let disposed = false;
+  let retryAttempt = 0;
+  let retryTimer: number | null = null;
+  let activeUnsubscribes: Array<() => void> = [];
+
   let latestConfig: ProjectConfig = {
     ...DEFAULT_CAMPAIGN_CONFIG,
     pinProtected: false,
@@ -211,8 +221,21 @@ export function subscribeLiveState(
   let mixersLoaded = false;
   let configLoaded = false;
 
+  const cleanupListeners = () => {
+    for (const unsub of activeUnsubscribes) {
+      try {
+        unsub();
+      } catch {
+        // ignore unsubscribe cleanup errors
+      }
+    }
+    activeUnsubscribes = [];
+  };
+
   const emitIfReady = () => {
+    if (disposed) return;
     if (tripsLoaded && mixersLoaded && configLoaded) {
+      retryAttempt = 0;
       onUpdate({
         config: latestConfig,
         trips: latestTrips,
@@ -222,59 +245,87 @@ export function subscribeLiveState(
     }
   };
 
-  const forwardError = (err: unknown, op: OperationType, path: string) => {
-    onStatusChange?.(false);
-    try {
-      handleFirestoreError(err, op, path);
-    } catch (wrapped) {
-      if (onError) {
-        onError(wrapped as Error);
-      } else {
-        throw wrapped;
+  const attachListeners = () => {
+    if (disposed) return;
+    cleanupListeners();
+
+    const handleStreamError = (err: unknown, op: OperationType, path: string) => {
+      if (disposed) return;
+      onStatusChange?.(false);
+
+      if (isFatalFirestoreError(err)) {
+        cleanupListeners();
+        try {
+          handleFirestoreError(err, op, path);
+        } catch (wrapped) {
+          if (onError) {
+            onError(wrapped as Error);
+          } else {
+            throw wrapped;
+          }
+        }
+        return;
       }
-    }
+
+      // Transient network / contention error: schedule clean reconnect without crashing UI
+      if (retryTimer === null) {
+        const delayMs = Math.min(15_000, 2000 * Math.pow(2, retryAttempt));
+        retryAttempt = Math.min(retryAttempt + 1, 4);
+        retryTimer = window.setTimeout(() => {
+          retryTimer = null;
+          attachListeners();
+        }, delayMs);
+      }
+    };
+
+    const unsubConfig = onSnapshot(
+      doc(db, CONFIG_COLLECTION, CONFIG_DOC_ID),
+      (snap) => {
+        latestConfig = mapConfigDoc(snap.exists() ? snap.data() : undefined);
+        configLoaded = true;
+        emitIfReady();
+      },
+      (error) => {
+        handleStreamError(error, OperationType.GET, `${CONFIG_COLLECTION}/${CONFIG_DOC_ID}`);
+      },
+    );
+
+    const unsubTrips = onSnapshot(
+      query(collection(db, TRIPS_COLLECTION), orderBy('dispatchedAt', 'desc'), limit(1000)),
+      (snap) => {
+        latestTrips = snap.docs.map((d) => mapTripDoc(d.id, d.data()));
+        tripsLoaded = true;
+        emitIfReady();
+      },
+      (error) => {
+        handleStreamError(error, OperationType.LIST, TRIPS_COLLECTION);
+      },
+    );
+
+    const unsubMixers = onSnapshot(
+      query(collection(db, MIXERS_COLLECTION), limit(300)),
+      (snap) => {
+        latestMixers = snap.docs.map((d) => mapMixerDoc(d.id, d.data()));
+        mixersLoaded = true;
+        emitIfReady();
+      },
+      (error) => {
+        handleStreamError(error, OperationType.LIST, MIXERS_COLLECTION);
+      },
+    );
+
+    activeUnsubscribes = [unsubConfig, unsubTrips, unsubMixers];
   };
 
-  const unsubConfig = onSnapshot(
-    doc(db, CONFIG_COLLECTION, CONFIG_DOC_ID),
-    (snap) => {
-      latestConfig = mapConfigDoc(snap.exists() ? snap.data() : undefined);
-      configLoaded = true;
-      emitIfReady();
-    },
-    (error) => {
-      forwardError(error, OperationType.GET, `${CONFIG_COLLECTION}/${CONFIG_DOC_ID}`);
-    },
-  );
-
-  const unsubTrips = onSnapshot(
-    query(collection(db, TRIPS_COLLECTION), orderBy('dispatchedAt', 'desc'), limit(500)),
-    (snap) => {
-      latestTrips = snap.docs.map((d) => mapTripDoc(d.id, d.data()));
-      tripsLoaded = true;
-      emitIfReady();
-    },
-    (error) => {
-      forwardError(error, OperationType.LIST, TRIPS_COLLECTION);
-    },
-  );
-
-  const unsubMixers = onSnapshot(
-    query(collection(db, MIXERS_COLLECTION), limit(300)),
-    (snap) => {
-      latestMixers = snap.docs.map((d) => mapMixerDoc(d.id, d.data()));
-      mixersLoaded = true;
-      emitIfReady();
-    },
-    (error) => {
-      forwardError(error, OperationType.LIST, MIXERS_COLLECTION);
-    },
-  );
+  attachListeners();
 
   return () => {
-    unsubConfig();
-    unsubTrips();
-    unsubMixers();
+    disposed = true;
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    cleanupListeners();
   };
 }
 
@@ -326,7 +377,13 @@ export async function dispatchTransitMixer(
 
   try {
     await runTransaction(db, async (tx) => {
-      const mixerSnap = await tx.get(mixerRef);
+      const [mixerSnap, existingTripSnap] = await Promise.all([
+        tx.get(mixerRef),
+        tx.get(tripRef),
+      ]);
+      if (existingTripSnap.exists()) {
+        throw new Error('Generated Trip ID collided during concurrent dispatch. Tap DISPATCH TM again.');
+      }
       if (mixerSnap.exists()) {
         const existingMixer = mixerSnap.data();
         if (existingMixer.status !== 'AVAILABLE') {
@@ -390,8 +447,11 @@ export async function dispatchTransitMixer(
       }
     });
   } catch (error) {
-    if (isFirestoreSystemError(error)) {
+    if (isFatalFirestoreError(error)) {
       handleFirestoreError(error, OperationType.WRITE, `${TRIPS_COLLECTION}/${tripCode}`);
+    }
+    if (isContentionError(error)) {
+      throw new Error('Another operator updated this mixer at the same moment. Live status synced — please retry if needed.');
     }
     throw error;
   }
@@ -481,8 +541,11 @@ export async function acknowledgeArrival(params: {
       };
     });
   } catch (error) {
-    if (isFirestoreSystemError(error)) {
+    if (isFatalFirestoreError(error)) {
       handleFirestoreError(error, OperationType.UPDATE, `${TRIPS_COLLECTION}/${params.tripId}`);
+    }
+    if (isContentionError(error)) {
+      throw new Error('Another operator just updated this arrival. Live status synced.');
     }
     throw error;
   }
@@ -543,8 +606,11 @@ export async function completeUnloading(
       };
     });
   } catch (error) {
-    if (isFirestoreSystemError(error)) {
+    if (isFatalFirestoreError(error)) {
       handleFirestoreError(error, OperationType.UPDATE, `${TRIPS_COLLECTION}/${tripId}`);
+    }
+    if (isContentionError(error)) {
+      throw new Error('Another operator just closed this trip. Live status synced.');
     }
     throw error;
   }
@@ -569,7 +635,7 @@ export async function deleteTrip(
     const tmId = String(initialSnap.data().tmId || '');
 
     const sameMixerSnap = await getDocs(
-      query(collection(db, TRIPS_COLLECTION), where('tmId', '==', tmId), limit(500)),
+      query(collection(db, TRIPS_COLLECTION), where('tmId', '==', tmId), limit(1000)),
     );
     const remainingTrips = sameMixerSnap.docs
       .filter((d) => d.id !== tripId)
@@ -625,8 +691,11 @@ export async function deleteTrip(
       }
     });
   } catch (error) {
-    if (isFirestoreSystemError(error)) {
+    if (isFatalFirestoreError(error)) {
       handleFirestoreError(error, OperationType.DELETE, `${TRIPS_COLLECTION}/${tripId}`);
+    }
+    if (isContentionError(error)) {
+      throw new Error('Concurrent update detected while deleting. Please tap Delete again.');
     }
     throw error;
   }
@@ -691,7 +760,7 @@ export async function updateProjectConfig(params: {
       }
     });
   } catch (error) {
-    if (isFirestoreSystemError(error)) {
+    if (isFatalFirestoreError(error)) {
       handleFirestoreError(error, OperationType.WRITE, `${CONFIG_COLLECTION}/${CONFIG_DOC_ID}`);
     }
     throw error;
@@ -877,25 +946,35 @@ export async function seedDemoShift(): Promise<LiveAppState> {
 
 export async function resetShiftData(): Promise<LiveAppState> {
   try {
-    const [tripsSnap, mixersSnap] = await Promise.all([
-      getDocs(query(collection(db, TRIPS_COLLECTION), limit(500))),
-      getDocs(query(collection(db, MIXERS_COLLECTION), limit(300))),
-    ]);
+    for (let pass = 0; pass < 10; pass += 1) {
+      const [tripsSnap, mixersSnap] = await Promise.all([
+        getDocs(query(collection(db, TRIPS_COLLECTION), limit(1000))),
+        getDocs(query(collection(db, MIXERS_COLLECTION), limit(300))),
+      ]);
 
-    const refsToDelete = [
-      ...tripsSnap.docs
-        .filter((d) => Boolean(d.data().hasDriverContact))
-        .map((d) => doc(db, TRIPS_COLLECTION, d.id, 'contact', 'driver')),
-      ...tripsSnap.docs.map((d) => d.ref),
-      ...mixersSnap.docs.map((d) => d.ref),
-    ];
-
-    for (let i = 0; i < refsToDelete.length; i += 400) {
-      const batch = writeBatch(db);
-      for (const ref of refsToDelete.slice(i, i + 400)) {
-        batch.delete(ref);
+      if (tripsSnap.empty && mixersSnap.empty) {
+        break;
       }
-      await batch.commit();
+
+      const refsToDelete = [
+        ...tripsSnap.docs
+          .filter((d) => Boolean(d.data().hasDriverContact))
+          .map((d) => doc(db, TRIPS_COLLECTION, d.id, 'contact', 'driver')),
+        ...tripsSnap.docs.map((d) => d.ref),
+        ...mixersSnap.docs.map((d) => d.ref),
+      ];
+
+      for (let i = 0; i < refsToDelete.length; i += 400) {
+        const batch = writeBatch(db);
+        for (const ref of refsToDelete.slice(i, i + 400)) {
+          batch.delete(ref);
+        }
+        await batch.commit();
+      }
+
+      if (tripsSnap.size < 1000 && mixersSnap.size < 300) {
+        break;
+      }
     }
 
     return fetchInitialState();
@@ -905,23 +984,35 @@ export async function resetShiftData(): Promise<LiveAppState> {
 }
 
 export async function verifyClearShiftPassword(password: string): Promise<void> {
-  const res = await fetch('/api/clear-shift/verify', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password }),
-  });
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetch('/api/clear-shift/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+      signal: controller.signal,
+    });
 
-  if (!res.ok) {
-    let message = 'Incorrect password. Shift data was not cleared.';
-    try {
-      const data = (await res.json()) as { error?: unknown };
-      if (typeof data?.error === 'string' && data.error.trim()) {
-        message = data.error;
+    if (!res.ok) {
+      let message = 'Incorrect password. Shift data was not cleared.';
+      try {
+        const data = (await res.json()) as { error?: unknown };
+        if (typeof data?.error === 'string' && data.error.trim()) {
+          message = data.error;
+        }
+      } catch {
+        // keep default error message
       }
-    } catch {
-      // keep default error message
+      throw new Error(message);
     }
-    throw new Error(message);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new Error('Verification timed out. Check your connection and try again.');
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
   }
 }
 
