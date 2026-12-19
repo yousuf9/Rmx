@@ -1717,11 +1717,15 @@ export async function resetShiftData(): Promise<LiveAppState> {
   return fetchInitialState();
 }
 
-export async function verifyClearShiftPassword(password: string): Promise<void> {
+async function postPasswordVerification(
+  endpoint: string,
+  password: string,
+  defaultError: string,
+): Promise<void> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 10_000);
   try {
-    const res = await fetch('/api/clear-shift/verify', {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password }),
@@ -1729,7 +1733,7 @@ export async function verifyClearShiftPassword(password: string): Promise<void> 
     });
 
     if (!res.ok) {
-      let message = 'Incorrect password. Shift data was not cleared.';
+      let message = defaultError;
       try {
         const data = (await res.json()) as { error?: unknown };
         if (typeof data?.error === 'string' && data.error.trim()) {
@@ -1748,5 +1752,21 @@ export async function verifyClearShiftPassword(password: string): Promise<void> 
   } finally {
     window.clearTimeout(timeout);
   }
+}
+
+export async function verifyClearShiftPassword(password: string): Promise<void> {
+  return postPasswordVerification(
+    '/api/clear-shift/verify',
+    password,
+    'Incorrect password. Shift data was not cleared.',
+  );
+}
+
+export async function verifyControlTowerPassword(password: string): Promise<void> {
+  return postPasswordVerification(
+    '/api/control-tower/verify',
+    password,
+    'Incorrect password. Control Tower remains locked.',
+  );
 }
 

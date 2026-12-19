@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ClipboardCheck, Factory, Radio, Truck } from 'lucide-react';
+import { ClipboardCheck, Factory, Lock, Radio, Truck } from 'lucide-react';
+import { ControlTowerLockGate } from './components/ControlTowerLockGate';
 import { ControlTowerView } from './components/ControlTowerView';
 import { DispatcherView } from './components/DispatcherView';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -40,11 +41,13 @@ function parseUrlStation(): { tab: ActiveTab; plantId?: string; pointId?: string
 }
 
 const NAV_ITEMS: Array<{ id: ActiveTab; label: string; shortLabel: string; icon: typeof Radio }> = [
-  { id: 'control-tower', label: 'Control Tower', shortLabel: 'Tower', icon: Radio },
-  { id: 'dispatch', label: 'Plant Dispatch', shortLabel: 'Dispatch', icon: Factory },
+  { id: 'dispatch', label: 'Dispatch TM', shortLabel: 'Dispatch', icon: Factory },
   { id: 'receive', label: 'Site Receipt', shortLabel: 'Receive', icon: ClipboardCheck },
   { id: 'fleet', label: 'Fleet & Links', shortLabel: 'Fleet', icon: Truck },
+  { id: 'control-tower', label: 'Control Tower', shortLabel: 'Tower', icon: Radio },
 ];
+
+const TOWER_UNLOCK_SESSION_KEY = 'mixflow_tower_unlocked';
 
 function safeStorageGet(key: string): string {
   try {
@@ -62,11 +65,46 @@ function safeStorageSet(key: string, value: string): void {
   }
 }
 
+function safeSessionGet(key: string): string {
+  try {
+    return window.sessionStorage.getItem(key) || '';
+  } catch {
+    return '';
+  }
+}
+
+function safeSessionSet(key: string, value: string): void {
+  try {
+    if (value) {
+      window.sessionStorage.setItem(key, value);
+    } else {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage quota or private-mode access errors
+  }
+}
+
+function resolveInitialTab(urlStation: { tab: ActiveTab } | null, towerUnlocked: boolean): ActiveTab {
+  if (urlStation?.tab) return urlStation.tab;
+  const saved = safeStorageGet('mixflow_tab') as ActiveTab;
+  if (saved === 'dispatch' || saved === 'receive' || saved === 'fleet') {
+    return saved;
+  }
+  if (saved === 'control-tower' && towerUnlocked) {
+    return 'control-tower';
+  }
+  return 'dispatch';
+}
+
 function MixFlowWorkspace() {
   const urlStation = parseUrlStation();
 
+  const [controlTowerUnlocked, setControlTowerUnlocked] = useState<boolean>(
+    () => safeSessionGet(TOWER_UNLOCK_SESSION_KEY) === '1',
+  );
   const [activeTab, setActiveTab] = useState<ActiveTab>(
-    () => urlStation?.tab || (safeStorageGet('mixflow_tab') as ActiveTab) || 'control-tower',
+    () => resolveInitialTab(urlStation, safeSessionGet(TOWER_UNLOCK_SESSION_KEY) === '1'),
   );
   const [selectedPlantId, setSelectedPlantId] = useState<string>(
     () => urlStation?.plantId || safeStorageGet('mixflow_plant') || 'RMX-01',
@@ -93,10 +131,10 @@ function MixFlowWorkspace() {
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
   useEffect(() => {
-    if (!stationLockedByUrl) {
+    if (!stationLockedByUrl && (activeTab !== 'control-tower' || controlTowerUnlocked)) {
       safeStorageSet('mixflow_tab', activeTab);
     }
-  }, [activeTab, stationLockedByUrl]);
+  }, [activeTab, stationLockedByUrl, controlTowerUnlocked]);
 
   useEffect(() => {
     safeStorageSet('mixflow_plant', selectedPlantId);
@@ -212,7 +250,7 @@ function MixFlowWorkspace() {
     }
   };
 
-  const currentTabTitle = NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Control Tower';
+  const currentTabTitle = NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Dispatch TM';
   const stationContextText =
     activeTab === 'dispatch'
       ? `${selectedPlantId} · ${getPlantById(selectedPlantId)?.name ?? ''}`
@@ -246,13 +284,16 @@ function MixFlowWorkspace() {
             const Icon = item.icon;
             const active = activeTab === item.id;
             const countLabel =
-              item.id === 'control-tower' && activeCount > 0
-                ? String(activeCount)
+              item.id === 'control-tower'
+                ? controlTowerUnlocked && activeCount > 0
+                  ? String(activeCount)
+                  : null
                 : item.id === 'receive' && arrivedCount > 0
                   ? String(arrivedCount)
                   : item.id === 'dispatch' && inTransitCount > 0
                     ? String(inTransitCount)
                     : null;
+            const showTowerLock = item.id === 'control-tower' && !controlTowerUnlocked;
 
             return (
               <button
@@ -282,14 +323,23 @@ function MixFlowWorkspace() {
                   />
                   <span className="truncate">{item.label}</span>
                 </span>
-                {countLabel && (
-                  <span
-                    className={`relative z-10 font-mono text-[11px] tabular-nums ${
-                      active ? 'text-[#0b74b0] font-bold' : 'text-blue-300/70'
+                {showTowerLock ? (
+                  <Lock
+                    className={`relative z-10 w-3.5 h-3.5 shrink-0 ${
+                      active ? 'text-[#0b74b0]' : 'text-blue-300/65'
                     }`}
-                  >
-                    {countLabel}
-                  </span>
+                    aria-label="Password locked"
+                  />
+                ) : (
+                  countLabel && (
+                    <span
+                      className={`relative z-10 font-mono text-[11px] tabular-nums ${
+                        active ? 'text-[#0b74b0] font-bold' : 'text-blue-300/70'
+                      }`}
+                    >
+                      {countLabel}
+                    </span>
+                  )
                 )}
               </button>
             );
@@ -454,16 +504,33 @@ function MixFlowWorkspace() {
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             >
-              {activeTab === 'control-tower' && (
-                <ControlTowerView
-                  trips={trips}
-                  config={config}
-                  loading={loading}
-                  streamConnected={streamConnected}
-                  onNavigateTab={(tab) => setActiveTab(tab)}
-                  onSyncState={applyLiveState}
-                />
-              )}
+              {activeTab === 'control-tower' &&
+                (controlTowerUnlocked ? (
+                  <ControlTowerView
+                    trips={trips}
+                    config={config}
+                    loading={loading}
+                    streamConnected={streamConnected}
+                    onNavigateTab={(tab) => setActiveTab(tab)}
+                    onSyncState={applyLiveState}
+                    onLockTower={() => {
+                      safeSessionSet(TOWER_UNLOCK_SESSION_KEY, '');
+                      setControlTowerUnlocked(false);
+                      setActiveTab('dispatch');
+                    }}
+                  />
+                ) : (
+                  <ControlTowerLockGate
+                    onUnlock={() => {
+                      safeSessionSet(TOWER_UNLOCK_SESSION_KEY, '1');
+                      setControlTowerUnlocked(true);
+                    }}
+                    onReturnToDispatch={() => {
+                      setStationLockedByUrl(false);
+                      setActiveTab('dispatch');
+                    }}
+                  />
+                ))}
 
               {activeTab === 'dispatch' && (
                 <DispatcherView
@@ -504,6 +571,7 @@ function MixFlowWorkspace() {
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
+            const showTowerLock = item.id === 'control-tower' && !controlTowerUnlocked;
             return (
               <button
                 key={item.id}
@@ -516,7 +584,12 @@ function MixFlowWorkspace() {
                   active ? 'text-[#38bdf8]' : 'text-blue-200/60'
                 }`}
               >
-                <Icon className="w-[20px] h-[20px]" />
+                <span className="relative inline-flex">
+                  <Icon className="w-[20px] h-[20px]" />
+                  {showTowerLock && (
+                    <Lock className="w-2.5 h-2.5 text-amber-300 absolute -top-0.5 -right-2" />
+                  )}
+                </span>
                 <span className="text-[10.5px] font-semibold tracking-tight leading-none">
                   {item.shortLabel}
                 </span>

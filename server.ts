@@ -14,6 +14,11 @@ const DEFAULT_CLEAR_SHIFT_SALT = '96aa379614c120dd24cbd23ab8564c90';
 const DEFAULT_CLEAR_SHIFT_HASH =
   '503cf362d252c801af15c9c0c00a1546ec6e2a6245e707df04d4460fed40522421124ac8738a4e5b5c55ee9c31b3f01493a5a4b136d0d6179f6d6a94be0ee8e5';
 
+// Salted scrypt digest of the configured Control Tower access password
+const DEFAULT_CONTROL_TOWER_SALT = '1540bc4c241a5fe9ee6893f927d81800';
+const DEFAULT_CONTROL_TOWER_HASH =
+  '449d2be1388814f903ebd7029315db6d8e3606f139373b84af1d9820eab37e7d4b9dbf78013b6234c208317e5f76767eb7d1838f4cfb2713cd5096ca86298f28';
+
 interface RateLimitEntry {
   count: number;
   resetAt: number;
@@ -24,8 +29,9 @@ const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 const MAX_RATE_LIMIT_ENTRIES = 5000;
 const failedAttempts = new Map<string, RateLimitEntry>();
 
-function getClientKey(req: express.Request): string {
-  return req.ip || req.socket.remoteAddress || 'unknown';
+function getClientKey(req: express.Request, scope: string): string {
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  return `${scope}:${ip}`;
 }
 
 function scryptAsync(password: string, salt: string, keylen: number): Promise<Buffer> {
@@ -37,17 +43,98 @@ function scryptAsync(password: string, salt: string, keylen: number): Promise<Bu
   });
 }
 
-async function verifyPasswordAsync(submitted: string): Promise<boolean> {
-  const envOverride = process.env.CLEAR_SHIFT_PASSWORD;
+async function verifyPasswordDigestAsync(
+  submitted: string,
+  envOverride: string | undefined,
+  defaultSalt: string,
+  defaultHashHex: string,
+): Promise<boolean> {
   if (typeof envOverride === 'string' && envOverride.length > 0) {
     const submittedDigest = crypto.createHash('sha256').update(submitted, 'utf8').digest();
     const expectedDigest = crypto.createHash('sha256').update(envOverride, 'utf8').digest();
     return crypto.timingSafeEqual(submittedDigest, expectedDigest);
   }
 
-  const derived = await scryptAsync(submitted, DEFAULT_CLEAR_SHIFT_SALT, 64);
-  const expected = Buffer.from(DEFAULT_CLEAR_SHIFT_HASH, 'hex');
+  const derived = await scryptAsync(submitted, defaultSalt, 64);
+  const expected = Buffer.from(defaultHashHex, 'hex');
   return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+}
+
+function createPasswordVerifyHandler(options: {
+  scope: string;
+  emptyPrompt: string;
+  incorrectPrefix: string;
+  getEnvOverride: () => string | undefined;
+  defaultSalt: string;
+  defaultHashHex: string;
+}): express.RequestHandler {
+  return async (req, res) => {
+    try {
+      const now = Date.now();
+      const clientKey = getClientKey(req, options.scope);
+
+      if (failedAttempts.size > 500) {
+        for (const [key, entry] of failedAttempts.entries()) {
+          if (entry.resetAt <= now) {
+            failedAttempts.delete(key);
+          }
+        }
+      }
+
+      if (failedAttempts.size >= MAX_RATE_LIMIT_ENTRIES) {
+        const oldestKey = failedAttempts.keys().next().value;
+        if (typeof oldestKey === 'string') {
+          failedAttempts.delete(oldestKey);
+        }
+      }
+
+      const existing = failedAttempts.get(clientKey);
+      if (existing && existing.resetAt > now && existing.count >= MAX_FAILED_ATTEMPTS) {
+        const waitMinutes = Math.max(1, Math.ceil((existing.resetAt - now) / 60_000));
+        res.status(429).json({
+          error: `Too many incorrect attempts. Try again in ${waitMinutes} minute${waitMinutes > 1 ? 's' : ''}.`,
+        });
+        return;
+      }
+
+      const body = req.body as { password?: unknown } | undefined;
+      const submitted = typeof body?.password === 'string' ? body.password : '';
+
+      if (submitted.length === 0 || submitted.length > 128) {
+        res.status(400).json({ error: options.emptyPrompt });
+        return;
+      }
+
+      const verified = await verifyPasswordDigestAsync(
+        submitted,
+        options.getEnvOverride(),
+        options.defaultSalt,
+        options.defaultHashHex,
+      );
+      if (!verified) {
+        const active =
+          existing && existing.resetAt > now
+            ? existing
+            : { count: 0, resetAt: now + RATE_LIMIT_WINDOW_MS };
+        active.count += 1;
+        failedAttempts.set(clientKey, active);
+
+        const remaining = Math.max(0, MAX_FAILED_ATTEMPTS - active.count);
+        res.status(401).json({
+          error:
+            remaining > 0
+              ? `${options.incorrectPrefix} (${remaining} attempt${remaining === 1 ? '' : 's'} left).`
+              : 'Incorrect password. Too many failed attempts; try again in 5 minutes.',
+        });
+        return;
+      }
+
+      failedAttempts.delete(clientKey);
+      res.json({ authorized: true });
+    } catch {
+      res.status(500).json({ error: 'Unable to verify password right now.' });
+    }
+  };
 }
 
 async function startServer() {
@@ -78,68 +165,29 @@ async function startServer() {
     },
   );
 
-  app.post('/api/clear-shift/verify', async (req, res) => {
-    try {
-      const now = Date.now();
-      const clientKey = getClientKey(req);
+  app.post(
+    '/api/clear-shift/verify',
+    createPasswordVerifyHandler({
+      scope: 'clear-shift',
+      emptyPrompt: 'Enter the administrator password to clear the shift.',
+      incorrectPrefix: 'Incorrect password. Shift data was not cleared',
+      getEnvOverride: () => process.env.CLEAR_SHIFT_PASSWORD,
+      defaultSalt: DEFAULT_CLEAR_SHIFT_SALT,
+      defaultHashHex: DEFAULT_CLEAR_SHIFT_HASH,
+    }),
+  );
 
-      if (failedAttempts.size > 500) {
-        for (const [key, entry] of failedAttempts.entries()) {
-          if (entry.resetAt <= now) {
-            failedAttempts.delete(key);
-          }
-        }
-      }
-
-      if (failedAttempts.size >= MAX_RATE_LIMIT_ENTRIES) {
-        const oldestKey = failedAttempts.keys().next().value;
-        if (typeof oldestKey === 'string') {
-          failedAttempts.delete(oldestKey);
-        }
-      }
-
-      const existing = failedAttempts.get(clientKey);
-      if (existing && existing.resetAt > now && existing.count >= MAX_FAILED_ATTEMPTS) {
-        const waitMinutes = Math.max(1, Math.ceil((existing.resetAt - now) / 60_000));
-        res.status(429).json({
-          error: `Too many incorrect attempts. Try again in ${waitMinutes} minute${waitMinutes > 1 ? 's' : ''}.`,
-        });
-        return;
-      }
-
-      const body = req.body as { password?: unknown } | undefined;
-      const submitted = typeof body?.password === 'string' ? body.password : '';
-
-      if (submitted.length === 0 || submitted.length > 128) {
-        res.status(400).json({ error: 'Enter the administrator password to clear the shift.' });
-        return;
-      }
-
-      const verified = await verifyPasswordAsync(submitted);
-      if (!verified) {
-        const active =
-          existing && existing.resetAt > now
-            ? existing
-            : { count: 0, resetAt: now + RATE_LIMIT_WINDOW_MS };
-        active.count += 1;
-        failedAttempts.set(clientKey, active);
-
-        const remaining = Math.max(0, MAX_FAILED_ATTEMPTS - active.count);
-        res.status(401).json({
-          error:
-            remaining > 0
-              ? `Incorrect password. Shift data was not cleared (${remaining} attempt${remaining === 1 ? '' : 's'} left).`
-              : 'Incorrect password. Too many failed attempts; try again in 5 minutes.',
-        });
-        return;
-      }
-
-      failedAttempts.delete(clientKey);
-      res.json({ authorized: true });
-    } catch {
-      res.status(500).json({ error: 'Unable to verify administrator password right now.' });
-    }
-  });
+  app.post(
+    '/api/control-tower/verify',
+    createPasswordVerifyHandler({
+      scope: 'control-tower',
+      emptyPrompt: 'Enter the Control Tower password to unlock the dashboard.',
+      incorrectPrefix: 'Incorrect password. Control Tower remains locked',
+      getEnvOverride: () => process.env.CONTROL_TOWER_PASSWORD,
+      defaultSalt: DEFAULT_CONTROL_TOWER_SALT,
+      defaultHashHex: DEFAULT_CONTROL_TOWER_HASH,
+    }),
+  );
 
   app.all('/api/*', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });

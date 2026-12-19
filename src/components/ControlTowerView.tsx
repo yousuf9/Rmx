@@ -49,6 +49,7 @@ interface ControlTowerViewProps {
   streamConnected: boolean;
   onNavigateTab: (tab: 'dispatch' | 'receive') => void;
   onSyncState: (state: LiveAppState) => void;
+  onLockTower?: () => void;
 }
 
 type StatusFilter = 'ACTIVE' | 'IN_TRANSIT' | 'OVERDUE' | 'ARRIVED' | 'COMPLETED' | 'ALL';
@@ -66,6 +67,7 @@ export function ControlTowerView({
   streamConnected,
   onNavigateTab,
   onSyncState,
+  onLockTower,
 }: ControlTowerViewProps) {
   const [slaTickMs, setSlaTickMs] = useState(() => Date.now());
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
@@ -771,6 +773,16 @@ export function ControlTowerView({
                 >
                   <Lock className="w-3.5 h-3.5" />
                   <span>Clear Shift</span>
+                </button>
+              )}
+              {onLockTower && (
+                <button
+                  type="button"
+                  onClick={onLockTower}
+                  className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-blue-200/85 bg-[#0b2349]/70 border border-white/15 hover:bg-[#103063] hover:text-white rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Lock Tower</span>
                 </button>
               )}
             </div>
