@@ -169,7 +169,7 @@ function MixFlowWorkspace() {
       ? `${selectedPlantId} · ${getPlantById(selectedPlantId)?.name ?? ''}`
       : activeTab === 'receive'
         ? `${selectedPointId} · ${getPointById(selectedPointId)?.name ?? ''}`
-        : `${RMX_PLANTS.length} RMX Plants · ${UNLOADING_POINTS.length} Unloading Points`;
+        : `${RMX_PLANTS.length} RMX Plants · ${UNLOADING_POINTS.length === 1 ? UNLOADING_POINTS[0].name : `${UNLOADING_POINTS.length} Unloading Points`}`;
 
   return (
     <div className="min-h-screen bg-[#f3f6fb] text-[#071936] flex">

@@ -356,7 +356,9 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
           </div>
 
           <div className="p-5 sm:p-6 space-y-3">
-            <h3 className="text-xs font-bold text-slate-500">5 Unloading Points</h3>
+            <h3 className="text-xs font-bold text-slate-500">
+              {UNLOADING_POINTS.length === 1 ? UNLOADING_POINTS[0].name : `${UNLOADING_POINTS.length} Unloading Points`}
+            </h3>
             <div className="divide-y divide-[#eaf0f8]">
               {UNLOADING_POINTS.map((point) => (
                 <div

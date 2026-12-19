@@ -256,12 +256,13 @@ export function ControlTowerView({
   }, [trips]);
 
   const pointStats = useMemo(() => {
+    const isSinglePoint = UNLOADING_POINTS.length === 1;
     return UNLOADING_POINTS.map((point) => {
       let unloadingNow = 0;
       let completedTrips = 0;
       let receivedM3 = 0;
       for (const t of trips) {
-        if (t.unloadingPointId === point.id) {
+        if (isSinglePoint || t.unloadingPointId === point.id) {
           if (t.status === 'ARRIVED') unloadingNow += 1;
           if (t.status === 'COMPLETED') {
             completedTrips += 1;
@@ -893,8 +894,8 @@ export function ControlTowerView({
                 </div>
                 <p className="text-xs text-slate-500 max-w-xs mx-auto">
                   {metrics.inTransitCount > 0 || metrics.arrivedCount > 0
-                    ? `All ${metrics.inTransitCount} in-transit mixers and ${metrics.arrivedCount} unloading bays are inside the ${config.overdueMinutes}-minute workability window.`
-                    : 'No delayed loads or bay bottlenecks detected. Live SLA watch activates automatically on dispatch.'}
+                    ? `All ${metrics.inTransitCount} in-transit mixers and ${metrics.arrivedCount} unloading mixers are inside the ${config.overdueMinutes}-minute workability window.`
+                    : 'No delayed loads or unloading bottlenecks detected. Live SLA watch activates automatically on dispatch.'}
                 </p>
               </div>
             </div>
@@ -940,20 +941,22 @@ export function ControlTowerView({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        value={defaultBay}
-                        onChange={(e) =>
-                          setIssueBayChoice((prev) => ({ ...prev, [trip.id]: e.target.value }))
-                        }
-                        aria-label={`Select bay for ${trip.tmNumber}`}
-                        className="min-h-[32px] px-2 py-1 text-xs font-medium bg-white border border-rose-200 rounded-md text-[#071936]"
-                      >
-                        {UNLOADING_POINTS.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.id} · {u.name}
-                          </option>
-                        ))}
-                      </select>
+                      {UNLOADING_POINTS.length > 1 && (
+                        <select
+                          value={defaultBay}
+                          onChange={(e) =>
+                            setIssueBayChoice((prev) => ({ ...prev, [trip.id]: e.target.value }))
+                          }
+                          aria-label={`Select unloading point for ${trip.tmNumber}`}
+                          className="min-h-[32px] px-2 py-1 text-xs font-medium bg-white border border-rose-200 rounded-md text-[#071936]"
+                        >
+                          {UNLOADING_POINTS.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.id} · {u.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <button
                         type="button"
                         disabled={busyTripId === trip.id}
@@ -1035,18 +1038,18 @@ export function ControlTowerView({
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-[#75479c]">
-                      Bay Queue · {bay.id} ({bay.unloadingNow} mixers on site)
+                      Unloading Queue · {bay.name} ({bay.unloadingNow} mixers on site)
                     </div>
                     <div className="text-xs text-slate-600 mt-0.5">
-                      {bay.name} · Consider routing next inbound loads to open bays
+                      Coordinate unloading discharge to keep mixer turnaround smooth
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setPointFilter(pointFilter === bay.id ? 'ALL' : bay.id)}
+                    onClick={() => setStatusFilter('ARRIVED')}
                     className="min-h-[32px] px-2.5 py-1 text-xs font-semibold text-[#75479c] bg-white border border-purple-200 rounded-md hover:bg-purple-100/60 shrink-0 cursor-pointer"
                   >
-                    Filter Bay
+                    View Queue
                   </button>
                 </div>
               ))}
@@ -1216,19 +1219,21 @@ export function ControlTowerView({
               ))}
             </select>
 
-            <select
-              value={pointFilter}
-              onChange={(e) => setPointFilter(e.target.value)}
-              aria-label="Filter by Unloading Point"
-              className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-[#dce4f0] rounded-md focus:outline-none focus:border-[#0b74b0]"
-            >
-              <option value="ALL">All 5 Unloading Points</option>
-              {UNLOADING_POINTS.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.id} · {u.name}
-                </option>
-              ))}
-            </select>
+            {UNLOADING_POINTS.length > 1 && (
+              <select
+                value={pointFilter}
+                onChange={(e) => setPointFilter(e.target.value)}
+                aria-label="Filter by Unloading Point"
+                className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-[#dce4f0] rounded-md focus:outline-none focus:border-[#0b74b0]"
+              >
+                <option value="ALL">All {UNLOADING_POINTS.length} Unloading Points</option>
+                {UNLOADING_POINTS.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.id} · {u.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
 
@@ -1608,20 +1613,35 @@ export function ControlTowerView({
         <section className="xl:col-span-5 bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
           <div className="px-5 py-4 border-b border-[#dce4f0] flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-bold text-[#071936]">5 Unloading Point Bays</h2>
-              <p className="text-xs text-slate-500">Live pump bay occupancy and placed concrete</p>
+              <h2 className="text-sm font-bold text-[#071936]">
+                {UNLOADING_POINTS.length === 1
+                  ? UNLOADING_POINTS[0].name
+                  : `${UNLOADING_POINTS.length} Unloading Point Bays`}
+              </h2>
+              <p className="text-xs text-slate-500">Live occupancy and placed concrete volume</p>
             </div>
-            <span className="font-mono text-xs text-slate-500 tabular-nums">UP-01 – UP-05</span>
+            <span className="font-mono text-xs text-slate-500 tabular-nums">
+              {UNLOADING_POINTS.length === 1 ? UNLOADING_POINTS[0].id : 'UP-01 – UP-05'}
+            </span>
           </div>
           <div className="divide-y divide-[#eaf0f8]">
             {pointStats.map((point) => {
-              const pct = Math.min(100, (point.receivedM3 / point.targetM3) * 100);
+              const targetM3 = UNLOADING_POINTS.length === 1 ? config.targetVolumeM3 : point.targetM3;
+              const pct = Math.min(100, (point.receivedM3 / Math.max(1, targetM3)) * 100);
               return (
                 <div
                   key={point.id}
-                  onClick={() => setPointFilter(pointFilter === point.id ? 'ALL' : point.id)}
-                  className={`px-5 py-4 space-y-2.5 cursor-pointer transition-colors ${
-                    pointFilter === point.id ? 'bg-[#75479c]/10' : 'hover:bg-[#f7faff]'
+                  onClick={() => {
+                    if (UNLOADING_POINTS.length > 1) {
+                      setPointFilter(pointFilter === point.id ? 'ALL' : point.id);
+                    }
+                  }}
+                  className={`px-5 py-4 space-y-2.5 transition-colors ${
+                    UNLOADING_POINTS.length > 1 ? 'cursor-pointer' : ''
+                  } ${
+                    pointFilter === point.id && UNLOADING_POINTS.length > 1
+                      ? 'bg-[#75479c]/10'
+                      : 'hover:bg-[#f7faff]'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -1635,7 +1655,7 @@ export function ControlTowerView({
                       <div className="font-mono text-[13px] font-bold text-[#071936] tabular-nums">
                         {point.receivedM3.toFixed(1)}{' '}
                         <span className="text-slate-400 font-normal">
-                          / {point.targetM3.toLocaleString()} m³
+                          / {targetM3.toLocaleString()} m³
                         </span>
                       </div>
                       <div className="text-xs mt-0.5">
@@ -1644,7 +1664,7 @@ export function ControlTowerView({
                             {point.unloadingNow} unloading
                           </span>
                         ) : (
-                          <span className="text-slate-500">Bay open</span>
+                          <span className="text-slate-500">Point open</span>
                         )}
                         <span className="text-slate-300"> · </span>
                         <span className="font-mono text-slate-500 tabular-nums">

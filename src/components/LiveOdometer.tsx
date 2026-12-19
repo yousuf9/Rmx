@@ -408,7 +408,7 @@ export function WallboardOverlay({
                 Active Fleet Board ({activeTrips.length} Mixers Active)
               </span>
               <span className="font-mono text-xs text-blue-200/70 tabular-nums">
-                {RMX_PLANTS.length} RMX Plants · {UNLOADING_POINTS.length} Unloading Bays
+                {RMX_PLANTS.length} RMX Plants · {UNLOADING_POINTS.length === 1 ? UNLOADING_POINTS[0].name : `${UNLOADING_POINTS.length} Unloading Bays`}
               </span>
             </div>
             {activeTrips.length === 0 ? (

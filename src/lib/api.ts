@@ -838,7 +838,7 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         dispatchedAgoMin: 46,
         arrivedAgoMin: 14,
         pointIndex: 0,
-        notes: 'M40 Grade · Connected to Boom 1',
+        notes: 'M40 Grade · Unloading in progress',
       },
       {
         code: 'TRP-DEMO-106',
@@ -848,8 +848,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         status: 'ARRIVED' as TripStatus,
         dispatchedAgoMin: 38,
         arrivedAgoMin: 7,
-        pointIndex: 2,
-        notes: 'M35 Grade · Pier cap pour',
+        pointIndex: 0,
+        notes: 'M35 Grade · Active discharge',
       },
       {
         code: 'TRP-DEMO-107',
@@ -860,7 +860,7 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         dispatchedAgoMin: 115,
         arrivedAgoMin: 78,
         completedAgoMin: 52,
-        pointIndex: 1,
+        pointIndex: 0,
         notes: 'M40 Grade · Cleared & washed out',
       },
       {
@@ -872,7 +872,7 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         dispatchedAgoMin: 95,
         arrivedAgoMin: 61,
         completedAgoMin: 34,
-        pointIndex: 3,
+        pointIndex: 0,
         notes: 'M40 Grade · Ready for re-dispatch',
       },
     ];

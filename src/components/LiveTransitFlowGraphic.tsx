@@ -94,7 +94,8 @@ export function LiveTransitFlowGraphic({
   const arrivedTrips = useMemo(() => trips.filter((t) => t.status === 'ARRIVED'), [trips]);
 
   const plantY = (idx: number) => 30 + idx * 34;
-  const pointY = (idx: number) => 58 + idx * 80;
+  const pointY = (idx: number) =>
+    UNLOADING_POINTS.length === 1 ? 222 : 58 + idx * 80;
 
   const plantMetrics = useMemo(() => {
     const map = RMX_PLANTS.map((p) => {
@@ -114,20 +115,28 @@ export function LiveTransitFlowGraphic({
   }, [trips]);
 
   const pointMetrics = useMemo(() => {
+    const isSinglePoint = UNLOADING_POINTS.length === 1;
     return UNLOADING_POINTS.map((u) => {
-      const bayMixers = arrivedTrips.filter((t) => t.unloadingPointId === u.id);
+      const bayMixers = isSinglePoint
+        ? arrivedTrips
+        : arrivedTrips.filter((t) => t.unloadingPointId === u.id);
       const bayM3 = trips
-        .filter((t) => t.status === 'COMPLETED' && t.unloadingPointId === u.id)
+        .filter(
+          (t) =>
+            t.status === 'COMPLETED' && (isSinglePoint || t.unloadingPointId === u.id),
+        )
         .reduce((sum, t) => sum + t.quantityM3, 0);
+      const target = isSinglePoint ? targetVolumeM3 : u.targetM3;
       return {
         id: u.id,
         bayMixers,
         bayCount: bayMixers.length,
         bayM3,
-        pct: Math.min(1, bayM3 / Math.max(1, u.targetM3)),
+        targetM3: target,
+        pct: Math.min(1, bayM3 / Math.max(1, target)),
       };
     });
-  }, [arrivedTrips, trips]);
+  }, [arrivedTrips, trips, targetVolumeM3]);
 
   const activeInspectTrip = useMemo(() => {
     const targetId = selectedTripId || hoveredTripId;
@@ -153,7 +162,10 @@ export function LiveTransitFlowGraphic({
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-sm font-bold text-[#071936]">
               Interactive Continuous Concrete Corridor · {RMX_PLANTS.length} RMX Plants →{' '}
-              {UNLOADING_POINTS.length} Pump Bays → {targetVolumeM3.toLocaleString()} m³ Monolith
+              {UNLOADING_POINTS.length === 1
+                ? UNLOADING_POINTS[0].name
+                : `${UNLOADING_POINTS.length} Pump Bays`}{' '}
+              → {targetVolumeM3.toLocaleString()} m³ Monolith
             </h2>
             {hasFilter && (
               <button
@@ -170,7 +182,7 @@ export function LiveTransitFlowGraphic({
             )}
           </div>
           <p className="text-xs text-slate-500">
-            Click any RMX plant, transit mixer, or unloading bay to isolate routes or confirm
+            Click any RMX plant, transit mixer, or {UNLOADING_POINTS.length === 1 ? 'Unloading point' : 'unloading bay'} to isolate routes or confirm
             arrival directly from the corridor
           </p>
         </div>
@@ -202,7 +214,7 @@ export function LiveTransitFlowGraphic({
             viewBox="0 0 1080 444"
             className="w-full h-auto block select-none"
             role="img"
-            aria-label={`Interactive concrete supply flow from ${RMX_PLANTS.length} RMX batching plants to ${UNLOADING_POINTS.length} unloading bays and continuous pour monolith`}
+            aria-label={`Interactive concrete supply flow from ${RMX_PLANTS.length} RMX batching plants to ${UNLOADING_POINTS.length === 1 ? UNLOADING_POINTS[0].name : `${UNLOADING_POINTS.length} unloading bays`} and continuous pour monolith`}
           >
             <defs>
               <linearGradient id="adaniCorridorGrad" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -273,7 +285,9 @@ export function LiveTransitFlowGraphic({
               fontFamily="JetBrains Mono, monospace"
               letterSpacing="0.06em"
             >
-              {UNLOADING_POINTS.length} UNLOADING BAYS
+              {UNLOADING_POINTS.length === 1
+                ? UNLOADING_POINTS[0].name.toUpperCase()
+                : `${UNLOADING_POINTS.length} UNLOADING BAYS`}
             </text>
             <text
               x="1014"
@@ -351,7 +365,10 @@ export function LiveTransitFlowGraphic({
               const pt = pointMetrics[idx];
               const isPouring = pt.bayCount > 0;
               const isDone = pt.bayM3 > 0;
-              const targetY = Math.max(monolithTop + 24, monolithBottom - pouredFillH * 0.5 - idx * 14);
+              const targetY =
+                UNLOADING_POINTS.length === 1
+                  ? 222
+                  : Math.max(monolithTop + 24, monolithBottom - pouredFillH * 0.5 - idx * 14);
               return (
                 <g key={`collect-${point.id}`}>
                   <path
@@ -459,37 +476,45 @@ export function LiveTransitFlowGraphic({
               );
             })}
 
-            {/* Stage 3: 5 Unloading Bays */}
+            {/* Stage 3: Unloading Point */}
             {UNLOADING_POINTS.map((point, idx) => {
               const y = pointY(idx);
               const pt = pointMetrics[idx];
-              const selected = selectedPointFilter === point.id;
-              const dimmed = selectedPointFilter !== 'ALL' && !selected;
+              const isSingle = UNLOADING_POINTS.length === 1;
+              const selected = !isSingle && selectedPointFilter === point.id;
+              const dimmed = !isSingle && selectedPointFilter !== 'ALL' && !selected;
+              const nodeH = isSingle ? 88 : 54;
+              const nodeTop = y - nodeH / 2;
               const barW = Math.round(pt.pct * 176);
 
               return (
                 <g key={point.id} opacity={dimmed ? 0.35 : 1}>
-                  <g onClick={() => onSelectPoint(point.id)} className="cursor-pointer">
+                  <g
+                    onClick={() => {
+                      if (!isSingle) onSelectPoint(point.id);
+                    }}
+                    className={isSingle ? '' : 'cursor-pointer'}
+                  >
                     <rect
                       x={736}
-                      y={y - 26}
+                      y={nodeTop}
                       width={200}
-                      height={54}
-                      rx={6}
+                      height={nodeH}
+                      rx={isSingle ? 8 : 6}
                       fill={selected ? '#261e54' : pt.bayCount > 0 ? '#1c1845' : '#091c3b'}
                       stroke={selected ? '#c084fc' : pt.bayCount > 0 ? '#9362bf' : '#1a3461'}
-                      strokeWidth={selected || pt.bayCount > 0 ? '1.6' : '1'}
+                      strokeWidth={selected || pt.bayCount > 0 || isSingle ? '1.6' : '1'}
                     />
 
                     {/* Boom Pump Nozzle / Discharge Stream when Unloading */}
                     {pt.bayCount > 0 ? (
                       <g>
-                        <circle cx={752} cy={y - 9} r={4.5} fill="#c084fc" />
+                        <circle cx={754} cy={isSingle ? y - 16 : y - 9} r={isSingle ? 5.5 : 4.5} fill="#c084fc" />
                         <line
-                          x1={752}
-                          y1={y - 4}
-                          x2={752}
-                          y2={y + 11}
+                          x1={754}
+                          y1={isSingle ? y - 10 : y - 4}
+                          x2={754}
+                          y2={isSingle ? y + 18 : y + 11}
                           stroke="#e879f9"
                           strokeWidth="2.5"
                           strokeDasharray="3 3"
@@ -497,59 +522,107 @@ export function LiveTransitFlowGraphic({
                         />
                       </g>
                     ) : (
-                      <circle cx={752} cy={y - 9} r={4} fill="#314c7a" />
+                      <circle cx={754} cy={isSingle ? y - 14 : y - 9} r={isSingle ? 5 : 4} fill="#314c7a" />
                     )}
 
-                    <text
-                      x={764}
-                      y={y - 6}
-                      fill="#ffffff"
-                      fontSize="11"
-                      fontWeight="700"
-                      fontFamily="JetBrains Mono, monospace"
-                    >
-                      {point.id}
-                    </text>
-                    <text
-                      x={807}
-                      y={y - 6}
-                      fill="#dce6f7"
-                      fontSize="10"
-                      fontWeight="600"
-                      fontFamily="DM Sans, sans-serif"
-                    >
-                      {point.name.slice(0, 17)}
-                    </text>
+                    {isSingle ? (
+                      <>
+                        <text
+                          x={768}
+                          y={y - 12}
+                          fill="#ffffff"
+                          fontSize="13.5"
+                          fontWeight="700"
+                          fontFamily="DM Sans, sans-serif"
+                        >
+                          {point.name}
+                        </text>
+                        <text
+                          x={768}
+                          y={y + 6}
+                          fill="#9db4d8"
+                          fontSize="9.5"
+                          fontFamily="JetBrains Mono, monospace"
+                        >
+                          {point.id} · {pt.bayCount > 0 ? `${pt.bayCount} unloading now` : 'Open & ready'}
+                        </text>
+                        <text
+                          x={768}
+                          y={y + 22}
+                          fill={pt.bayCount > 0 ? '#e9d5ff' : '#bae6fd'}
+                          fontSize="10"
+                          fontWeight="600"
+                          fontFamily="JetBrains Mono, monospace"
+                        >
+                          {pt.bayM3.toFixed(1)} / {pt.targetM3.toLocaleString()} m³
+                        </text>
+                      </>
+                    ) : (
+                      <>
+                        <text
+                          x={764}
+                          y={y - 6}
+                          fill="#ffffff"
+                          fontSize="11"
+                          fontWeight="700"
+                          fontFamily="JetBrains Mono, monospace"
+                        >
+                          {point.id}
+                        </text>
+                        <text
+                          x={807}
+                          y={y - 6}
+                          fill="#dce6f7"
+                          fontSize="10"
+                          fontWeight="600"
+                          fontFamily="DM Sans, sans-serif"
+                        >
+                          {point.name.slice(0, 17)}
+                        </text>
 
-                    <text
-                      x={764}
-                      y={y + 9}
-                      fill={pt.bayCount > 0 ? '#e9d5ff' : '#7b96bf'}
-                      fontSize="9.5"
-                      fontFamily="JetBrains Mono, monospace"
-                    >
-                      {pt.bayCount > 0
-                        ? `${pt.bayCount} pouring · ${pt.bayM3.toFixed(1)} m³`
-                        : `Open · ${pt.bayM3.toFixed(1)} / ${point.targetM3} m³`}
-                    </text>
+                        <text
+                          x={764}
+                          y={y + 9}
+                          fill={pt.bayCount > 0 ? '#e9d5ff' : '#7b96bf'}
+                          fontSize="9.5"
+                          fontFamily="JetBrains Mono, monospace"
+                        >
+                          {pt.bayCount > 0
+                            ? `${pt.bayCount} pouring · ${pt.bayM3.toFixed(1)} m³`
+                            : `Open · ${pt.bayM3.toFixed(1)} / ${pt.targetM3} m³`}
+                        </text>
+                      </>
+                    )}
 
                     {/* Bay Concrete Progress Hairline */}
-                    <rect x={748} y={y + 17} width={176} height={3.5} rx={2} fill="#10254a" />
+                    <rect
+                      x={748}
+                      y={nodeTop + nodeH - 11}
+                      width={176}
+                      height={isSingle ? 4.5 : 3.5}
+                      rx={2}
+                      fill="#10254a"
+                    />
                     {barW > 0 && (
                       <rect
                         x={748}
-                        y={y + 17}
+                        y={nodeTop + nodeH - 11}
                         width={Math.max(4, barW)}
-                        height={3.5}
+                        height={isSingle ? 4.5 : 3.5}
                         rx={2}
                         fill="url(#adaniCorridorGrad)"
                       />
                     )}
                   </g>
 
-                  {/* Clickable Arrived Mixer Badges Right on the Bay */}
-                  {pt.bayMixers.slice(0, 2).map((arrTrip, mIdx) => {
+                  {/* Clickable Arrived Mixer Badges Right on the Node */}
+                  {pt.bayMixers.slice(0, isSingle ? 6 : 2).map((arrTrip, mIdx) => {
                     const isActiveInspect = activeInspectTrip?.id === arrTrip.id;
+                    const col = mIdx % 3;
+                    const row = Math.floor(mIdx / 3);
+                    const bx = isSingle ? 746 + col * 61 : 870 - mIdx * 56;
+                    const by = isSingle ? nodeTop - 22 - row * 19 : y - 35;
+                    const bw = isSingle ? 58 : 54;
                     return (
                       <g
                         key={arrTrip.id}
@@ -560,9 +633,9 @@ export function LiveTransitFlowGraphic({
                         className="cursor-pointer"
                       >
                         <rect
-                          x={870 - mIdx * 56}
-                          y={y - 35}
-                          width={54}
+                          x={bx}
+                          y={by}
+                          width={bw}
                           height={15}
                           rx={3}
                           fill={isActiveInspect ? '#9333ea' : '#3b1c69'}
@@ -570,8 +643,8 @@ export function LiveTransitFlowGraphic({
                           strokeWidth="1"
                         />
                         <text
-                          x={897 - mIdx * 56}
-                          y={y - 25}
+                          x={bx + bw / 2}
+                          y={by + 10}
                           textAnchor="middle"
                           fill="#ffffff"
                           fontSize="8"
@@ -891,22 +964,29 @@ export function LiveTransitFlowGraphic({
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {activeInspectTrip.status === 'IN_TRANSIT' && (
                   <>
-                    <select
-                      value={assignPointId}
-                      onChange={(e) => setAssignPointId(e.target.value)}
-                      aria-label="Select arrival unloading point"
-                      className="min-h-[34px] px-2.5 py-1 text-xs font-medium bg-[#071936] border border-white/25 rounded-md text-white focus:outline-none focus:border-sky-300"
-                    >
-                      {UNLOADING_POINTS.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.id} · {u.name}
-                        </option>
-                      ))}
-                    </select>
+                    {UNLOADING_POINTS.length > 1 && (
+                      <select
+                        value={assignPointId}
+                        onChange={(e) => setAssignPointId(e.target.value)}
+                        aria-label="Select arrival unloading point"
+                        className="min-h-[34px] px-2.5 py-1 text-xs font-medium bg-[#071936] border border-white/25 rounded-md text-white focus:outline-none focus:border-sky-300"
+                      >
+                        {UNLOADING_POINTS.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.id} · {u.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <button
                       type="button"
                       disabled={busyTripId === activeInspectTrip.id}
-                      onClick={() => void onAcknowledgeArrival(activeInspectTrip, assignPointId)}
+                      onClick={() =>
+                        void onAcknowledgeArrival(
+                          activeInspectTrip,
+                          UNLOADING_POINTS.length === 1 ? UNLOADING_POINTS[0].id : assignPointId,
+                        )
+                      }
                       className="min-h-[34px] px-3 py-1 text-xs font-semibold text-white bg-[#0b74b0] hover:bg-[#0e88cc] rounded-md inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                     >
                       <MapPin className="w-3.5 h-3.5" />
@@ -962,7 +1042,7 @@ export function LiveTransitFlowGraphic({
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-blue-100/75">
               <div>
                 {inTransitTrips.length > 0 || arrivedTrips.length > 0
-                  ? `${inTransitTrips.length} in transit · ${arrivedTrips.length} unloading at pump bays · Click any mixer truck or bay badge to inspect, confirm arrival, or complete unloading.`
+                  ? `${inTransitTrips.length} in transit · ${arrivedTrips.length} at ${UNLOADING_POINTS[0]?.name ?? 'Unloading point'} · Click any mixer truck to inspect, confirm arrival, or complete unloading.`
                   : 'Continuous concrete corridor standing by · Dispatch a transit mixer from any RMX plant to watch live progression into the monolith.'}
               </div>
               <div className="font-mono text-[11px] text-blue-200/60 tabular-nums shrink-0">

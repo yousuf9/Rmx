@@ -157,11 +157,7 @@ export const CONFIRMED_TM_NUMBERS: readonly string[] = [
 ];
 
 export const UNLOADING_POINTS: UnloadingPoint[] = [
-  { id: 'UP-01', name: 'Foundation Raft A', pumpRef: 'Boom Pump 1 & 2', targetM3: 5500 },
-  { id: 'UP-02', name: 'Core Wall Pump Bay', pumpRef: 'Static Line Pump 3', targetM3: 4200 },
-  { id: 'UP-03', name: 'Pier Cap North', pumpRef: 'Boom Pump 4', targetM3: 3800 },
-  { id: 'UP-04', name: 'Podium Slab Zone B', pumpRef: 'Placing Boom 5', targetM3: 4100 },
-  { id: 'UP-05', name: 'Deck Pour East', pumpRef: 'Boom Pump 6', targetM3: 3400 },
+  { id: 'UP-01', name: 'Unloading point', pumpRef: 'Main Concrete Pour', targetM3: 21000 },
 ];
 
 export const DEFAULT_CAMPAIGN_CONFIG = {

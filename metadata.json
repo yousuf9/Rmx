@@ -1,6 +1,6 @@
 {
   "name": "MixFlow Dispatch",
-  "description": "Transit mixer dispatch, unloading receipt, and control tower tracking for continuous 21,000 m3 concrete supply across 12 RMX plants and 5 unloading points.",
+  "description": "Transit mixer dispatch, unloading receipt, and control tower tracking for continuous 21,000 m3 concrete supply across 12 RMX plants and Unloading point.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

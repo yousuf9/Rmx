@@ -61,15 +61,15 @@ export function ReceiverView({
 
   const arrivedAtPoint = useMemo(() => {
     return trips
-      .filter((t) => t.status === 'ARRIVED' && t.unloadingPointId === activePoint.id)
+      .filter((t) => t.status === 'ARRIVED')
       .sort((a, b) => Date.parse(a.arrivedAt || '') - Date.parse(b.arrivedAt || ''));
-  }, [trips, activePoint.id]);
+  }, [trips]);
 
   const completedAtPoint = useMemo(() => {
     return trips
-      .filter((t) => t.status === 'COMPLETED' && t.unloadingPointId === activePoint.id)
+      .filter((t) => t.status === 'COMPLETED')
       .sort((a, b) => Date.parse(b.completedAt || '') - Date.parse(a.completedAt || ''));
-  }, [trips, activePoint.id]);
+  }, [trips]);
 
   const selectedInboundTrip = useMemo(() => {
     if (!selectedInboundId) {
@@ -101,7 +101,7 @@ export function ReceiverView({
       setSelectedArrivedId(trip.id);
       setFeedback({
         type: 'success',
-        text: `Arrival confirmed for ${trip.tmNumber} (${trip.tripCode}) at ${activePoint.id}. Moved into unloading bay.`,
+        text: `Arrival confirmed for ${trip.tmNumber} (${trip.tripCode}) at ${activePoint.name}. Moved into unloading queue.`,
       });
     } catch (err) {
       const e = err as Error;
@@ -190,7 +190,7 @@ export function ReceiverView({
               <span>{activePoint.pumpRef}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono text-white font-semibold tabular-nums">
-                {pointDeliveredM3.toFixed(1)} / {activePoint.targetM3.toLocaleString()} m³ placed
+                {pointDeliveredM3.toFixed(1)} / {config.targetVolumeM3.toLocaleString()} m³ placed
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono text-purple-200 font-semibold tabular-nums">
@@ -200,13 +200,13 @@ export function ReceiverView({
           </div>
 
           <div className="flex flex-col sm:flex-row gap-2 shrink-0">
-            {!stationLockedByUrl && (
+            {!stationLockedByUrl && UNLOADING_POINTS.length > 1 && (
               <div>
                 <label
                   htmlFor="point-switch"
                   className="block text-[11px] font-medium text-blue-200/80 mb-1"
                 >
-                  Unloading Point
+                  Unloading point
                 </label>
                 <select
                   id="point-switch"
@@ -475,7 +475,7 @@ export function ReceiverView({
                 >
                   {busyAction === `arrive-${selectedInboundTrip.id}`
                     ? 'RECORDING ARRIVAL...'
-                    : `ACKNOWLEDGE ARRIVAL AT ${activePoint.id}`}
+                    : `ACKNOWLEDGE ARRIVAL AT ${activePoint.name.toUpperCase()}`}
                 </motion.button>
               </motion.div>
             )}
@@ -488,11 +488,11 @@ export function ReceiverView({
             <div>
               <h2 className="text-base font-bold text-[#071936]">02. Unloading Completion</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Select an arrived mixer at {activePoint.id} once concrete discharge finishes.
+                Select an arrived mixer at {activePoint.name} once concrete discharge finishes.
               </p>
             </div>
             <span className="font-mono text-xs font-bold text-[#75479c] tabular-nums shrink-0">
-              {arrivedAtPoint.length} at bay
+              {arrivedAtPoint.length} unloading
             </span>
           </div>
 
@@ -500,10 +500,10 @@ export function ReceiverView({
             <div className="p-12 text-center space-y-2">
               <Truck className="w-7 h-7 text-slate-300 mx-auto" />
               <div className="text-sm font-semibold text-[#071936]">
-                Unloading bay {activePoint.id} is open
+                {activePoint.name} is open
               </div>
               <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                Acknowledge an arriving transit mixer in step 01 to move it into this bay.
+                Acknowledge an arriving transit mixer in step 01 to move it into unloading.
               </p>
             </div>
           ) : (
@@ -611,7 +611,7 @@ export function ReceiverView({
           {completedAtPoint.length > 0 && (
             <div className="border-t border-[#dce4f0] px-5 py-4 space-y-2.5 bg-white">
               <div className="text-xs font-bold text-slate-500">
-                Completed at {activePoint.id} ({completedAtPoint.length})
+                Completed at {activePoint.name} ({completedAtPoint.length})
               </div>
               <div className="space-y-2">
                 {completedAtPoint.slice(0, 4).map((trip) => (
