@@ -438,8 +438,8 @@ service cloud.firestore {
 
       allow delete: if isValidId(tmId) && (
         resource == null ||
-        existing().activeTripId == '' ||
-        !existsAfter(/databases/$(database)/documents/trips/$(existing().activeTripId))
+        existing().tmId == tmId ||
+        existing().status in ['AVAILABLE', 'IN_TRANSIT', 'ARRIVED']
       );
     }
   }
