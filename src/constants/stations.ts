@@ -1,3 +1,5 @@
+import type { UnloadingZone } from '../types/domain';
+
 export interface RmxPlant {
   id: string;
   vendorCode: string;
@@ -9,6 +11,20 @@ export interface UnloadingPoint {
   name: string;
   pumpRef: string;
   targetM3: number;
+}
+
+export interface UnloadingPump {
+  id: string;
+  number: number;
+  name: string;
+  zone: UnloadingZone;
+}
+
+export interface UnloadingZoneMeta {
+  id: UnloadingZone;
+  label: string;
+  pumpRange: string;
+  pumpCount: number;
 }
 
 export const RMX_PLANTS: RmxPlant[] = [
@@ -157,7 +173,31 @@ export const CONFIRMED_TM_NUMBERS: readonly string[] = [
 ];
 
 export const UNLOADING_POINTS: UnloadingPoint[] = [
-  { id: 'UP-01', name: 'Unloading point', pumpRef: 'Main Concrete Pour', targetM3: 21000 },
+  { id: 'UP-01', name: 'Unloading point', pumpRef: '15 Pumps · SOUTH · EAST · NORTH', targetM3: 21000 },
+];
+
+export const UNLOADING_ZONES: UnloadingZoneMeta[] = [
+  { id: 'SOUTH', label: 'SOUTH Zone', pumpRange: 'PUMP 1 – PUMP 6', pumpCount: 6 },
+  { id: 'EAST', label: 'EAST Zone', pumpRange: 'PUMP 7 – PUMP 11', pumpCount: 5 },
+  { id: 'NORTH', label: 'NORTH Zone', pumpRange: 'PUMP 12 – PUMP 15', pumpCount: 4 },
+];
+
+export const UNLOADING_PUMPS: UnloadingPump[] = [
+  { id: 'PUMP-01', number: 1, name: 'PUMP 1', zone: 'SOUTH' },
+  { id: 'PUMP-02', number: 2, name: 'PUMP 2', zone: 'SOUTH' },
+  { id: 'PUMP-03', number: 3, name: 'PUMP 3', zone: 'SOUTH' },
+  { id: 'PUMP-04', number: 4, name: 'PUMP 4', zone: 'SOUTH' },
+  { id: 'PUMP-05', number: 5, name: 'PUMP 5', zone: 'SOUTH' },
+  { id: 'PUMP-06', number: 6, name: 'PUMP 6', zone: 'SOUTH' },
+  { id: 'PUMP-07', number: 7, name: 'PUMP 7', zone: 'EAST' },
+  { id: 'PUMP-08', number: 8, name: 'PUMP 8', zone: 'EAST' },
+  { id: 'PUMP-09', number: 9, name: 'PUMP 9', zone: 'EAST' },
+  { id: 'PUMP-10', number: 10, name: 'PUMP 10', zone: 'EAST' },
+  { id: 'PUMP-11', number: 11, name: 'PUMP 11', zone: 'EAST' },
+  { id: 'PUMP-12', number: 12, name: 'PUMP 12', zone: 'NORTH' },
+  { id: 'PUMP-13', number: 13, name: 'PUMP 13', zone: 'NORTH' },
+  { id: 'PUMP-14', number: 14, name: 'PUMP 14', zone: 'NORTH' },
+  { id: 'PUMP-15', number: 15, name: 'PUMP 15', zone: 'NORTH' },
 ];
 
 export const DEFAULT_CAMPAIGN_CONFIG = {
@@ -177,6 +217,14 @@ export function getPlantById(plantId: string): RmxPlant | undefined {
 
 export function getPointById(pointId: string): UnloadingPoint | undefined {
   return UNLOADING_POINTS.find((u) => u.id === pointId);
+}
+
+export function getPumpById(pumpId: string): UnloadingPump | undefined {
+  return UNLOADING_PUMPS.find((p) => p.id === pumpId);
+}
+
+export function getPumpsByZone(zone: UnloadingZone): UnloadingPump[] {
+  return UNLOADING_PUMPS.filter((p) => p.zone === zone);
 }
 
 export function getDefaultBayIndexForPlantIndex(plantIdx: number): number {

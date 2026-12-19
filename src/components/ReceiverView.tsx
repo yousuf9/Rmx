@@ -4,10 +4,13 @@ import { AlertTriangle, CheckCircle2, MapPin, Search, Trash2, Truck } from 'luci
 import {
   formatShortTime,
   getPointById,
+  getPumpById,
+  getPumpsByZone,
   RMX_PLANTS,
   UNLOADING_POINTS,
+  UNLOADING_ZONES,
 } from '../constants/stations';
-import { acknowledgeArrival, completeUnloading, deleteTrip } from '../lib/api';
+import { acknowledgeArrival, completeUnloading, deleteTrip, updateTripPump } from '../lib/api';
 import type { ProjectConfig, TripRecord } from '../types/domain';
 import { LiveElapsedTimer } from './LiveTimers';
 
@@ -32,7 +35,9 @@ export function ReceiverView({
 }: ReceiverViewProps) {
   const [searchTm, setSearchTm] = useState('');
   const [selectedInboundId, setSelectedInboundId] = useState<string | null>(null);
+  const [selectedInboundPumpId, setSelectedInboundPumpId] = useState<string>('');
   const [selectedArrivedId, setSelectedArrivedId] = useState<string | null>(null);
+  const [completionPumpChoice, setCompletionPumpChoice] = useState<Record<string, string>>({});
   const [slaTickMs, setSlaTickMs] = useState(() => Date.now());
 
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -71,6 +76,17 @@ export function ReceiverView({
       .sort((a, b) => Date.parse(b.completedAt || '') - Date.parse(a.completedAt || ''));
   }, [trips]);
 
+  const activeUnloadingByPump = useMemo(() => {
+    const map = new Map<string, TripRecord[]>();
+    for (const t of arrivedAtPoint) {
+      if (!t.pumpId) continue;
+      const list = map.get(t.pumpId) || [];
+      list.push(t);
+      map.set(t.pumpId, list);
+    }
+    return map;
+  }, [arrivedAtPoint]);
+
   const selectedInboundTrip = useMemo(() => {
     if (!selectedInboundId) {
       return inboundTrips.length === 1 && searchTm.trim() ? inboundTrips[0] : null;
@@ -87,21 +103,38 @@ export function ReceiverView({
     return completedAtPoint.reduce((sum, t) => sum + t.quantityM3, 0);
   }, [completedAtPoint]);
 
+  const selectedInboundPump = selectedInboundPumpId ? getPumpById(selectedInboundPumpId) : undefined;
+  const activeCompletionPumpId = selectedArrivedTrip
+    ? completionPumpChoice[selectedArrivedTrip.id] ?? selectedArrivedTrip.pumpId ?? ''
+    : '';
+  const activeCompletionPump = activeCompletionPumpId
+    ? getPumpById(activeCompletionPumpId)
+    : undefined;
+
   const handleAcknowledgeArrival = async (trip: TripRecord) => {
+    if (!selectedInboundPump) {
+      setFeedback({
+        type: 'error',
+        text: 'Select a pump (PUMP 1–15) before confirming unloading arrival.',
+      });
+      return;
+    }
     setBusyAction(`arrive-${trip.id}`);
     setFeedback(null);
     try {
       await acknowledgeArrival({
         tripId: trip.id,
         pointId: activePoint.id,
-        receiverName: operatorName || `${activePoint.id} Receiver`,
+        pumpId: selectedInboundPump.id,
+        receiverName: operatorName || `${selectedInboundPump.name} Receiver`,
       });
       setSearchTm('');
       setSelectedInboundId(null);
+      setSelectedInboundPumpId('');
       setSelectedArrivedId(trip.id);
       setFeedback({
         type: 'success',
-        text: `Arrival confirmed for ${trip.tmNumber} (${trip.tripCode}) at ${activePoint.name}. Moved into unloading queue.`,
+        text: `Arrival confirmed for ${trip.tmNumber} (${trip.tripCode}) at ${selectedInboundPump.name} · ${selectedInboundPump.zone} Zone.`,
       });
     } catch (err) {
       const e = err as Error;
@@ -114,15 +147,54 @@ export function ReceiverView({
     }
   };
 
+  const handleSwitchPumpLive = async (trip: TripRecord, nextPumpId: string) => {
+    setCompletionPumpChoice((prev) => ({ ...prev, [trip.id]: nextPumpId }));
+    if (trip.pumpId === nextPumpId) return;
+    const pump = getPumpById(nextPumpId);
+    if (!pump) return;
+    setBusyAction(`pump-${trip.id}`);
+    setFeedback(null);
+    try {
+      await updateTripPump(trip.id, pump.id);
+      setFeedback({
+        type: 'success',
+        text: `Updated ${trip.tmNumber} to ${pump.name} (${pump.zone} Zone) across live Control Tower.`,
+      });
+    } catch (err) {
+      const e = err as Error;
+      setFeedback({
+        type: 'error',
+        text: e.message || 'Failed to update unloading pump.',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleCompleteUnloading = async (trip: TripRecord) => {
+    const chosenPumpId = completionPumpChoice[trip.id] ?? trip.pumpId ?? '';
+    const pump = chosenPumpId ? getPumpById(chosenPumpId) : undefined;
+    if (!pump) {
+      setFeedback({
+        type: 'error',
+        text: 'Please select which pump (PUMP 1–15) unloaded this mixer before completing.',
+      });
+      return;
+    }
+
     setBusyAction(`complete-${trip.id}`);
     setFeedback(null);
     try {
-      await completeUnloading(trip.id);
+      await completeUnloading(trip.id, pump.id !== trip.pumpId ? pump.id : undefined);
       setSelectedArrivedId(null);
+      setCompletionPumpChoice((prev) => {
+        const next = { ...prev };
+        delete next[trip.id];
+        return next;
+      });
       setFeedback({
         type: 'success',
-        text: `Unloading completed for ${trip.tmNumber} (${trip.quantityM3.toFixed(1)} m³ placed). Trip closed and mixer released for dispatch from any plant.`,
+        text: `Unloading completed for ${trip.tmNumber} (${trip.quantityM3.toFixed(1)} m³ placed at ${pump.name} · ${pump.zone} Zone). Mixer released for dispatch.`,
       });
     } catch (err) {
       const e = err as Error;
@@ -180,14 +252,14 @@ export function ReceiverView({
               <span>
                 {stationLockedByUrl
                   ? 'Unloading Point Auto-Identified via Station Link'
-                  : 'Adani Site Receipt & Unloading Bay'}
+                  : 'Adani Site Receipt & Unloading Point'}
               </span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-white tracking-[-0.02em]">
               <span className="font-mono text-sky-300">{activePoint.id}</span> · {activePoint.name}
             </h1>
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-blue-200/85">
-              <span>{activePoint.pumpRef}</span>
+              <span>15 Pumps (SOUTH · EAST · NORTH)</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono text-white font-semibold tabular-nums">
                 {pointDeliveredM3.toFixed(1)} / {config.targetVolumeM3.toLocaleString()} m³ placed
@@ -280,14 +352,14 @@ export function ReceiverView({
       </AnimatePresence>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Lane 1: Inbound Arrival Verification */}
+        {/* Lane 1: Inbound Arrival Verification & Pump Selection */}
         <section className="lg:col-span-6 bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
           <div className="p-5 border-b border-[#dce4f0] space-y-3.5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold text-[#071936]">01. Acknowledge Arrival</h2>
+                <h2 className="text-base font-bold text-[#071936]">01. Acknowledge Arrival &amp; Select Pump</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Search arriving TM registration number, verify trip details, and confirm arrival.
+                  Search arriving TM registration number, choose its unloading pump (PUMP 1–15), and confirm arrival.
                 </p>
               </div>
               <span className="font-mono text-xs font-semibold text-[#0b74b0] tabular-nums shrink-0">
@@ -310,7 +382,7 @@ export function ReceiverView({
             </div>
           </div>
 
-          <div className="divide-y divide-[#eaf0f8] max-h-[340px] overflow-y-auto">
+          <div className="divide-y divide-[#eaf0f8] max-h-[300px] overflow-y-auto">
             {inboundTrips.length === 0 ? (
               <div className="p-10 text-center text-sm text-slate-500">
                 {searchTm.trim()
@@ -466,16 +538,88 @@ export function ReceiverView({
                   </div>
                 </div>
 
+                {/* Required Zone-Grouped Pump Selector */}
+                <div className="space-y-2.5 pt-2 border-t border-[#dce4f0]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#071936]">
+                      Select Unloading Pump *
+                    </span>
+                    <span
+                      className={`font-mono text-xs font-bold ${
+                        selectedInboundPump ? 'text-[#75479c]' : 'text-[#bd3861]'
+                      }`}
+                    >
+                      {selectedInboundPump
+                        ? `${selectedInboundPump.name} · ${selectedInboundPump.zone} ZONE`
+                        : 'Select PUMP 1–15'}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {UNLOADING_ZONES.map((zoneMeta) => {
+                      const zonePumps = getPumpsByZone(zoneMeta.id);
+                      return (
+                        <div
+                          key={zoneMeta.id}
+                          className="bg-white border border-[#dce4f0] rounded-md p-2.5 space-y-2"
+                        >
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-bold text-[#071936] tracking-wide">
+                              {zoneMeta.id} ZONE
+                            </span>
+                            <span className="font-mono text-slate-500">{zoneMeta.pumpRange}</span>
+                          </div>
+                          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                            {zonePumps.map((pump) => {
+                              const isPicked = selectedInboundPumpId === pump.id;
+                              const busyList = activeUnloadingByPump.get(pump.id) || [];
+                              return (
+                                <button
+                                  key={pump.id}
+                                  type="button"
+                                  onClick={() => setSelectedInboundPumpId(pump.id)}
+                                  className={`min-h-[38px] px-2 py-1.5 rounded-md border text-center transition-all cursor-pointer ${
+                                    isPicked
+                                      ? 'bg-[#75479c] border-[#75479c] text-white shadow-2xs'
+                                      : busyList.length > 0
+                                        ? 'bg-purple-50 border-purple-200 text-[#75479c] hover:border-[#75479c]'
+                                        : 'bg-[#f7f9fc] border-[#dce4f0] text-[#071936] hover:border-[#0b74b0]'
+                                  }`}
+                                >
+                                  <div className="font-mono text-[11.5px] font-bold leading-tight">
+                                    {pump.name}
+                                  </div>
+                                  {busyList.length > 0 && (
+                                    <div
+                                      className={`font-mono text-[9.5px] leading-tight mt-0.5 ${
+                                        isPicked ? 'text-purple-100' : 'text-[#75479c]'
+                                      }`}
+                                    >
+                                      {busyList.length} active
+                                    </div>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <motion.button
                   type="button"
                   whileTap={{ scale: 0.985 }}
-                  disabled={busyAction === `arrive-${selectedInboundTrip.id}`}
+                  disabled={!selectedInboundPump || busyAction === `arrive-${selectedInboundTrip.id}`}
                   onClick={() => handleAcknowledgeArrival(selectedInboundTrip)}
-                  className="w-full min-h-[54px] px-5 py-3 bg-[#071936] hover:bg-[#0e2750] text-white text-sm font-display font-bold tracking-[0.02em] rounded-md disabled:opacity-60 transition-all cursor-pointer shadow-xs"
+                  className="w-full min-h-[54px] px-5 py-3 bg-[#071936] hover:bg-[#0e2750] text-white text-sm font-display font-bold tracking-[0.02em] rounded-md disabled:opacity-45 transition-all cursor-pointer shadow-xs"
                 >
                   {busyAction === `arrive-${selectedInboundTrip.id}`
                     ? 'RECORDING ARRIVAL...'
-                    : `ACKNOWLEDGE ARRIVAL AT ${activePoint.name.toUpperCase()}`}
+                    : selectedInboundPump
+                      ? `CONFIRM ARRIVAL AT ${selectedInboundPump.name} (${selectedInboundPump.zone})`
+                      : 'SELECT A PUMP ABOVE TO CONFIRM ARRIVAL'}
                 </motion.button>
               </motion.div>
             )}
@@ -488,7 +632,7 @@ export function ReceiverView({
             <div>
               <h2 className="text-base font-bold text-[#071936]">02. Unloading Completion</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Select an arrived mixer at {activePoint.name} once concrete discharge finishes.
+                Confirm or switch the active pump for an arrived mixer at {activePoint.name} and close unloading when complete.
               </p>
             </div>
             <span className="font-mono text-xs font-bold text-[#75479c] tabular-nums shrink-0">
@@ -503,7 +647,7 @@ export function ReceiverView({
                 {activePoint.name} is open
               </div>
               <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                Acknowledge an arriving transit mixer in step 01 to move it into unloading.
+                Acknowledge an arriving transit mixer and select its pump in step 01 to move it into unloading.
               </p>
             </div>
           ) : (
@@ -528,7 +672,7 @@ export function ReceiverView({
                         className="flex-1 min-w-0 text-left pl-5 pr-2 py-4 flex items-center justify-between gap-3 cursor-pointer"
                       >
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono text-sm font-bold text-[#071936]">
                               {trip.tmNumber}
                             </span>
@@ -536,6 +680,14 @@ export function ReceiverView({
                             <span className="font-mono text-xs font-bold text-[#071936] tabular-nums">
                               {trip.quantityM3.toFixed(1)} m³
                             </span>
+                            {trip.pumpName && (
+                              <>
+                                <span className="text-slate-300">·</span>
+                                <span className="font-mono text-xs font-bold text-[#75479c]">
+                                  {trip.pumpName} ({trip.zone})
+                                </span>
+                              </>
+                            )}
                           </div>
                           <div className="text-xs text-slate-500 mt-0.5">
                             <span className="font-mono">{trip.tripCode}</span> · {trip.plantId} ·
@@ -550,7 +702,7 @@ export function ReceiverView({
                           <div className="font-mono text-sm font-bold text-[#75479c] tabular-nums">
                             <LiveElapsedTimer sinceMs={arrivedMs} />
                           </div>
-                          <div className="text-[11px] text-slate-500">Bay stopwatch</div>
+                          <div className="text-[11px] text-slate-500">Pump stopwatch</div>
                         </div>
                       </button>
 
@@ -580,8 +732,52 @@ export function ReceiverView({
                     </span>
                   </div>
 
+                  {/* Allow confirming or switching Pump at Unloading Completion */}
+                  <div className="bg-white border border-[#dce4f0] rounded-md p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <label
+                        htmlFor="completion-pump-select"
+                        className="font-bold text-[#071936]"
+                      >
+                        Unloading Pump &amp; Zone
+                      </label>
+                      <span className="font-mono font-bold text-[#75479c]">
+                        {activeCompletionPump
+                          ? `${activeCompletionPump.name} · ${activeCompletionPump.zone} ZONE`
+                          : 'Select pump'}
+                      </span>
+                    </div>
+                    <select
+                      id="completion-pump-select"
+                      value={activeCompletionPumpId}
+                      disabled={busyAction === `pump-${selectedArrivedTrip.id}`}
+                      onChange={(e) =>
+                        void handleSwitchPumpLive(selectedArrivedTrip, e.target.value)
+                      }
+                      className="w-full min-h-[40px] px-3 py-1.5 font-mono text-xs font-semibold bg-[#f7f9fc] border border-[#c6d4e8] rounded-md text-[#071936] focus:outline-none focus:bg-white focus:border-[#75479c]"
+                    >
+                      <option value="">Select Pump (PUMP 1 – PUMP 15)...</option>
+                      {UNLOADING_ZONES.map((zoneMeta) => (
+                        <optgroup
+                          key={zoneMeta.id}
+                          label={`${zoneMeta.id} ZONE (${zoneMeta.pumpRange})`}
+                        >
+                          {getPumpsByZone(zoneMeta.id).map((pump) => (
+                            <option key={pump.id} value={pump.id}>
+                              {pump.name} · {pump.zone} Zone
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </div>
+
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    Completing unloading logs the completion timestamp, closes Trip{' '}
+                    Completing unloading logs the completion timestamp
+                    {activeCompletionPump
+                      ? ` at ${activeCompletionPump.name} (${activeCompletionPump.zone} Zone)`
+                      : ''}
+                    , closes Trip{' '}
                     <span className="font-mono font-semibold text-[#071936]">
                       {selectedArrivedTrip.tripCode}
                     </span>
@@ -595,13 +791,19 @@ export function ReceiverView({
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.985 }}
-                    disabled={busyAction === `complete-${selectedArrivedTrip.id}`}
+                    disabled={
+                      !activeCompletionPump ||
+                      busyAction === `complete-${selectedArrivedTrip.id}` ||
+                      busyAction === `pump-${selectedArrivedTrip.id}`
+                    }
                     onClick={() => handleCompleteUnloading(selectedArrivedTrip)}
-                    className="w-full min-h-[54px] px-5 py-3 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-display font-bold tracking-[0.02em] rounded-md disabled:opacity-60 transition-all cursor-pointer shadow-xs"
+                    className="w-full min-h-[54px] px-5 py-3 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-display font-bold tracking-[0.02em] rounded-md disabled:opacity-50 transition-all cursor-pointer shadow-xs"
                   >
                     {busyAction === `complete-${selectedArrivedTrip.id}`
                       ? 'CLOSING TRIP...'
-                      : 'UNLOADING COMPLETED'}
+                      : activeCompletionPump
+                        ? `UNLOADING COMPLETED (${activeCompletionPump.name} · ${activeCompletionPump.zone})`
+                        : 'SELECT PUMP ABOVE TO COMPLETE'}
                   </motion.button>
                 </div>
               )}
@@ -623,6 +825,14 @@ export function ReceiverView({
                       <span className="font-mono font-bold text-[#071936]">{trip.tmNumber}</span> ·{' '}
                       <span className="font-mono">{trip.plantId}</span> ·{' '}
                       <span className="font-mono tabular-nums">{trip.quantityM3.toFixed(1)} m³</span>
+                      {trip.pumpName && (
+                        <>
+                          {' · '}
+                          <span className="font-mono font-semibold text-[#75479c]">
+                            {trip.pumpName} ({trip.zone})
+                          </span>
+                        </>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <span className="font-mono font-medium text-emerald-700 tabular-nums">

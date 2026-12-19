@@ -13,9 +13,11 @@ import {
 import {
   formatDuration,
   formatShortTime,
-  getDefaultBayIndexForPlantIndex,
+  getPumpsByZone,
   RMX_PLANTS,
   UNLOADING_POINTS,
+  UNLOADING_PUMPS,
+  UNLOADING_ZONES,
 } from '../constants/stations';
 import type { TripRecord } from '../types/domain';
 
@@ -35,11 +37,16 @@ interface LiveTransitFlowGraphicProps {
   completedM3: number;
   activeM3: number;
   selectedPlantFilter: string;
-  selectedPointFilter: string;
+  selectedZoneFilter: string;
   onSelectPlant: (plantId: string) => void;
-  onSelectPoint: (pointId: string) => void;
-  onAcknowledgeArrival: (trip: EnrichedControlTrip, pointId: string) => Promise<void>;
+  onSelectZone: (zone: string) => void;
+  onAcknowledgeArrival: (
+    trip: EnrichedControlTrip,
+    pointId: string,
+    pumpId: string,
+  ) => Promise<void>;
   onCompleteUnloading: (trip: EnrichedControlTrip) => Promise<void>;
+  onUpdateTripPump: (trip: EnrichedControlTrip, pumpId: string) => Promise<void>;
   onDeleteTrip: (trip: EnrichedControlTrip) => Promise<void>;
   onRevealContact: (tripId: string) => Promise<void>;
   contactCache: Record<string, string | null>;
@@ -70,11 +77,12 @@ export function LiveTransitFlowGraphic({
   completedM3,
   activeM3,
   selectedPlantFilter,
-  selectedPointFilter,
+  selectedZoneFilter,
   onSelectPlant,
-  onSelectPoint,
+  onSelectZone,
   onAcknowledgeArrival,
   onCompleteUnloading,
+  onUpdateTripPump,
   onDeleteTrip,
   onRevealContact,
   contactCache,
@@ -82,7 +90,7 @@ export function LiveTransitFlowGraphic({
 }: LiveTransitFlowGraphicProps) {
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [hoveredTripId, setHoveredTripId] = useState<string | null>(null);
-  const [assignPointId, setAssignPointId] = useState<string>('UP-01');
+  const [assignPumpId, setAssignPumpId] = useState<string>(UNLOADING_PUMPS[0]?.id || 'PUMP-01');
 
   const inTransitTrips = useMemo(
     () =>
@@ -94,8 +102,7 @@ export function LiveTransitFlowGraphic({
   const arrivedTrips = useMemo(() => trips.filter((t) => t.status === 'ARRIVED'), [trips]);
 
   const plantY = (idx: number) => 30 + idx * 34;
-  const pointY = (idx: number) =>
-    UNLOADING_POINTS.length === 1 ? 222 : 58 + idx * 80;
+  const zoneY = (idx: number) => 96 + idx * 126;
 
   const plantMetrics = useMemo(() => {
     const map = RMX_PLANTS.map((p) => {
@@ -114,29 +121,31 @@ export function LiveTransitFlowGraphic({
     return map.map((m) => ({ ...m, share: m.totalVol / maxVol }));
   }, [trips]);
 
-  const pointMetrics = useMemo(() => {
-    const isSinglePoint = UNLOADING_POINTS.length === 1;
-    return UNLOADING_POINTS.map((u) => {
-      const bayMixers = isSinglePoint
-        ? arrivedTrips
-        : arrivedTrips.filter((t) => t.unloadingPointId === u.id);
-      const bayM3 = trips
-        .filter(
-          (t) =>
-            t.status === 'COMPLETED' && (isSinglePoint || t.unloadingPointId === u.id),
-        )
-        .reduce((sum, t) => sum + t.quantityM3, 0);
-      const target = isSinglePoint ? targetVolumeM3 : u.targetM3;
+  const zoneMetrics = useMemo(() => {
+    const totalZonePlaced = Math.max(
+      1,
+      trips
+        .filter((t) => t.status === 'COMPLETED' && Boolean(t.zone))
+        .reduce((s, t) => s + t.quantityM3, 0),
+    );
+    return UNLOADING_ZONES.map((z) => {
+      const zoneMixers = arrivedTrips.filter((t) => t.zone === z.id);
+      const unloadingM3 = zoneMixers.reduce((sum, t) => sum + t.quantityM3, 0);
+      const completedTrips = trips.filter(
+        (t) => t.status === 'COMPLETED' && t.zone === z.id,
+      );
+      const placedM3 = completedTrips.reduce((sum, t) => sum + t.quantityM3, 0);
       return {
-        id: u.id,
-        bayMixers,
-        bayCount: bayMixers.length,
-        bayM3,
-        targetM3: target,
-        pct: Math.min(1, bayM3 / Math.max(1, target)),
+        ...z,
+        zoneMixers,
+        unloadingCount: zoneMixers.length,
+        unloadingM3,
+        completedCount: completedTrips.length,
+        placedM3,
+        pct: Math.min(1, placedM3 / totalZonePlaced),
       };
     });
-  }, [arrivedTrips, trips, targetVolumeM3]);
+  }, [arrivedTrips, trips]);
 
   const activeInspectTrip = useMemo(() => {
     const targetId = selectedTripId || hoveredTripId;
@@ -152,7 +161,7 @@ export function LiveTransitFlowGraphic({
   const pouredFillH = Math.max(completedM3 > 0 ? 4 : 0, pourPct * monolithHeight);
   const committedFillH = Math.max(activeM3 > 0 ? 6 : 0, committedPct * monolithHeight);
 
-  const hasFilter = selectedPlantFilter !== 'ALL' || selectedPointFilter !== 'ALL';
+  const hasFilter = selectedPlantFilter !== 'ALL' || selectedZoneFilter !== 'ALL';
 
   return (
     <section className="bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
@@ -162,17 +171,15 @@ export function LiveTransitFlowGraphic({
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-sm font-bold text-[#071936]">
               Interactive Continuous Concrete Corridor · {RMX_PLANTS.length} RMX Plants →{' '}
-              {UNLOADING_POINTS.length === 1
-                ? UNLOADING_POINTS[0].name
-                : `${UNLOADING_POINTS.length} Pump Bays`}{' '}
-              → {targetVolumeM3.toLocaleString()} m³ Monolith
+              {UNLOADING_POINTS[0]?.name || 'Unloading point'} (SOUTH · EAST · NORTH) →{' '}
+              {targetVolumeM3.toLocaleString()} m³ Monolith
             </h2>
             {hasFilter && (
               <button
                 type="button"
                 onClick={() => {
                   if (selectedPlantFilter !== 'ALL') onSelectPlant('ALL');
-                  if (selectedPointFilter !== 'ALL') onSelectPoint('ALL');
+                  if (selectedZoneFilter !== 'ALL') onSelectZone('ALL');
                 }}
                 className="text-[11px] font-semibold text-[#0b74b0] hover:text-[#071936] inline-flex items-center gap-1 cursor-pointer"
               >
@@ -182,8 +189,8 @@ export function LiveTransitFlowGraphic({
             )}
           </div>
           <p className="text-xs text-slate-500">
-            Click any RMX plant, transit mixer, or {UNLOADING_POINTS.length === 1 ? 'Unloading point' : 'unloading bay'} to isolate routes or confirm
-            arrival directly from the corridor
+            Click any RMX plant, transit mixer, or unloading zone (SOUTH, EAST, NORTH) to filter or
+            assign a pump directly from the corridor
           </p>
         </div>
 
@@ -202,7 +209,7 @@ export function LiveTransitFlowGraphic({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-1 rounded-full bg-[#9362bf]" aria-hidden="true" />
-            <span>Active Pump Pour</span>
+            <span>Zone Unloading</span>
           </span>
         </div>
       </div>
@@ -214,7 +221,7 @@ export function LiveTransitFlowGraphic({
             viewBox="0 0 1080 444"
             className="w-full h-auto block select-none"
             role="img"
-            aria-label={`Interactive concrete supply flow from ${RMX_PLANTS.length} RMX batching plants to ${UNLOADING_POINTS.length === 1 ? UNLOADING_POINTS[0].name : `${UNLOADING_POINTS.length} unloading bays`} and continuous pour monolith`}
+            aria-label={`Interactive concrete supply flow from ${RMX_PLANTS.length} RMX batching plants to SOUTH, EAST, and NORTH unloading zones and continuous pour monolith`}
           >
             <defs>
               <linearGradient id="adaniCorridorGrad" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -276,7 +283,7 @@ export function LiveTransitFlowGraphic({
               LIVE TRANSIT CORRIDOR (NON-GPS SLA TIMELINE)
             </text>
             <text
-              x="840"
+              x="836"
               y="12"
               textAnchor="middle"
               fill="#c4b5fd"
@@ -285,9 +292,7 @@ export function LiveTransitFlowGraphic({
               fontFamily="JetBrains Mono, monospace"
               letterSpacing="0.06em"
             >
-              {UNLOADING_POINTS.length === 1
-                ? UNLOADING_POINTS[0].name.toUpperCase()
-                : `${UNLOADING_POINTS.length} UNLOADING BAYS`}
+              UNLOADING POINT · 3 ZONES (15 PUMPS)
             </text>
             <text
               x="1014"
@@ -327,17 +332,20 @@ export function LiveTransitFlowGraphic({
               </g>
             ))}
 
-            {/* Splines: 12 RMX Plants -> 5 Unloading Bays */}
+            {/* Splines: 12 RMX Plants -> 3 Unloading Zones */}
             {RMX_PLANTS.map((plant, pIdx) => {
               const y1 = plantY(pIdx);
-              const targetPointIdx = getDefaultBayIndexForPlantIndex(pIdx);
-              const targetPoint = UNLOADING_POINTS[targetPointIdx];
-              const y2 = pointY(targetPointIdx);
+              const targetZoneIdx = Math.min(
+                UNLOADING_ZONES.length - 1,
+                Math.floor((pIdx * UNLOADING_ZONES.length) / RMX_PLANTS.length),
+              );
+              const targetZone = UNLOADING_ZONES[targetZoneIdx];
+              const y2 = zoneY(targetZoneIdx);
               const pMetric = plantMetrics[pIdx];
               const hasActive = pMetric.transitCount > 0;
               const isFocused =
                 (selectedPlantFilter === 'ALL' || selectedPlantFilter === plant.id) &&
-                (selectedPointFilter === 'ALL' || selectedPointFilter === targetPoint.id);
+                (selectedZoneFilter === 'ALL' || selectedZoneFilter === targetZone.id);
 
               return (
                 <path
@@ -359,18 +367,17 @@ export function LiveTransitFlowGraphic({
               );
             })}
 
-            {/* Collector Conduits: 5 Unloading Bays -> Continuous Pour Monolith */}
-            {UNLOADING_POINTS.map((point, idx) => {
-              const y = pointY(idx);
-              const pt = pointMetrics[idx];
-              const isPouring = pt.bayCount > 0;
-              const isDone = pt.bayM3 > 0;
-              const targetY =
-                UNLOADING_POINTS.length === 1
-                  ? 222
-                  : Math.max(monolithTop + 24, monolithBottom - pouredFillH * 0.5 - idx * 14);
+            {/* Collector Conduits: 3 Unloading Zones -> Continuous Pour Monolith */}
+            {zoneMetrics.map((z, idx) => {
+              const y = zoneY(idx);
+              const isPouring = z.unloadingCount > 0;
+              const isDone = z.placedM3 > 0;
+              const targetY = Math.max(
+                monolithTop + 28,
+                Math.min(monolithBottom - 28, y),
+              );
               return (
-                <g key={`collect-${point.id}`}>
+                <g key={`collect-${z.id}`}>
                   <path
                     d={`M 936 ${y} C 948 ${y}, 948 ${targetY}, 962 ${targetY}`}
                     fill="none"
@@ -476,130 +483,101 @@ export function LiveTransitFlowGraphic({
               );
             })}
 
-            {/* Stage 3: Unloading Point */}
-            {UNLOADING_POINTS.map((point, idx) => {
-              const y = pointY(idx);
-              const pt = pointMetrics[idx];
-              const isSingle = UNLOADING_POINTS.length === 1;
-              const selected = !isSingle && selectedPointFilter === point.id;
-              const dimmed = !isSingle && selectedPointFilter !== 'ALL' && !selected;
-              const nodeH = isSingle ? 88 : 54;
+            {/* Stage 3: Zone-wise Unloading (SOUTH, EAST, NORTH) inside Unloading Point */}
+            {zoneMetrics.map((z, idx) => {
+              const y = zoneY(idx);
+              const nodeH = 88;
               const nodeTop = y - nodeH / 2;
-              const barW = Math.round(pt.pct * 176);
+              const selected = selectedZoneFilter === z.id;
+              const dimmed = selectedZoneFilter !== 'ALL' && !selected;
+              const barW = Math.round(z.pct * 176);
 
               return (
-                <g key={point.id} opacity={dimmed ? 0.35 : 1}>
+                <g key={z.id} opacity={dimmed ? 0.35 : 1}>
                   <g
-                    onClick={() => {
-                      if (!isSingle) onSelectPoint(point.id);
-                    }}
-                    className={isSingle ? '' : 'cursor-pointer'}
+                    onClick={() => onSelectZone(z.id)}
+                    className="cursor-pointer"
                   >
                     <rect
                       x={736}
                       y={nodeTop}
                       width={200}
                       height={nodeH}
-                      rx={isSingle ? 8 : 6}
-                      fill={selected ? '#261e54' : pt.bayCount > 0 ? '#1c1845' : '#091c3b'}
-                      stroke={selected ? '#c084fc' : pt.bayCount > 0 ? '#9362bf' : '#1a3461'}
-                      strokeWidth={selected || pt.bayCount > 0 || isSingle ? '1.6' : '1'}
+                      rx={7}
+                      fill={selected ? '#261e54' : z.unloadingCount > 0 ? '#1c1845' : '#091c3b'}
+                      stroke={selected ? '#c084fc' : z.unloadingCount > 0 ? '#9362bf' : '#1a3461'}
+                      strokeWidth={selected || z.unloadingCount > 0 ? '1.6' : '1'}
                     />
 
-                    {/* Boom Pump Nozzle / Discharge Stream when Unloading */}
-                    {pt.bayCount > 0 ? (
+                    {/* Boom Pump Nozzle / Discharge Stream when Unloading in this Zone */}
+                    {z.unloadingCount > 0 ? (
                       <g>
-                        <circle cx={754} cy={isSingle ? y - 16 : y - 9} r={isSingle ? 5.5 : 4.5} fill="#c084fc" />
+                        <circle cx={753} cy={y - 16} r={5} fill="#c084fc" />
                         <line
-                          x1={754}
-                          y1={isSingle ? y - 10 : y - 4}
-                          x2={754}
-                          y2={isSingle ? y + 18 : y + 11}
+                          x1={753}
+                          y1={y - 11}
+                          x2={753}
+                          y2={y + 16}
                           stroke="#e879f9"
-                          strokeWidth="2.5"
+                          strokeWidth="2.4"
                           strokeDasharray="3 3"
                           className="animate-concrete-stream"
                         />
                       </g>
                     ) : (
-                      <circle cx={754} cy={isSingle ? y - 14 : y - 9} r={isSingle ? 5 : 4} fill="#314c7a" />
+                      <circle cx={753} cy={y - 14} r={4.5} fill="#314c7a" />
                     )}
 
-                    {isSingle ? (
-                      <>
-                        <text
-                          x={768}
-                          y={y - 12}
-                          fill="#ffffff"
-                          fontSize="13.5"
-                          fontWeight="700"
-                          fontFamily="DM Sans, sans-serif"
-                        >
-                          {point.name}
-                        </text>
-                        <text
-                          x={768}
-                          y={y + 6}
-                          fill="#9db4d8"
-                          fontSize="9.5"
-                          fontFamily="JetBrains Mono, monospace"
-                        >
-                          {point.id} · {pt.bayCount > 0 ? `${pt.bayCount} unloading now` : 'Open & ready'}
-                        </text>
-                        <text
-                          x={768}
-                          y={y + 22}
-                          fill={pt.bayCount > 0 ? '#e9d5ff' : '#bae6fd'}
-                          fontSize="10"
-                          fontWeight="600"
-                          fontFamily="JetBrains Mono, monospace"
-                        >
-                          {pt.bayM3.toFixed(1)} / {pt.targetM3.toLocaleString()} m³
-                        </text>
-                      </>
-                    ) : (
-                      <>
-                        <text
-                          x={764}
-                          y={y - 6}
-                          fill="#ffffff"
-                          fontSize="11"
-                          fontWeight="700"
-                          fontFamily="JetBrains Mono, monospace"
-                        >
-                          {point.id}
-                        </text>
-                        <text
-                          x={807}
-                          y={y - 6}
-                          fill="#dce6f7"
-                          fontSize="10"
-                          fontWeight="600"
-                          fontFamily="DM Sans, sans-serif"
-                        >
-                          {point.name.slice(0, 17)}
-                        </text>
+                    <text
+                      x={765}
+                      y={y - 14}
+                      fill="#ffffff"
+                      fontSize="12"
+                      fontWeight="700"
+                      fontFamily="JetBrains Mono, monospace"
+                    >
+                      {z.id} ZONE
+                    </text>
+                    <text
+                      x={924}
+                      y={y - 14}
+                      textAnchor="end"
+                      fill="#9db4d8"
+                      fontSize="9"
+                      fontFamily="JetBrains Mono, monospace"
+                    >
+                      {z.pumpRange.replace(/PUMP /g, 'P')}
+                    </text>
 
-                        <text
-                          x={764}
-                          y={y + 9}
-                          fill={pt.bayCount > 0 ? '#e9d5ff' : '#7b96bf'}
-                          fontSize="9.5"
-                          fontFamily="JetBrains Mono, monospace"
-                        >
-                          {pt.bayCount > 0
-                            ? `${pt.bayCount} pouring · ${pt.bayM3.toFixed(1)} m³`
-                            : `Open · ${pt.bayM3.toFixed(1)} / ${pt.targetM3} m³`}
-                        </text>
-                      </>
-                    )}
+                    <text
+                      x={765}
+                      y={y + 3}
+                      fill={z.unloadingCount > 0 ? '#e9d5ff' : '#7b96bf'}
+                      fontSize="9.5"
+                      fontWeight="600"
+                      fontFamily="JetBrains Mono, monospace"
+                    >
+                      {z.unloadingCount > 0
+                        ? `${z.unloadingCount} unloading · ${z.unloadingM3.toFixed(1)} m³`
+                        : '0 unloading · Pumps ready'}
+                    </text>
 
-                    {/* Bay Concrete Progress Hairline */}
+                    <text
+                      x={765}
+                      y={y + 19}
+                      fill="#bae6fd"
+                      fontSize="9.5"
+                      fontFamily="JetBrains Mono, monospace"
+                    >
+                      {z.placedM3.toFixed(1)} m³ placed · {z.completedCount} done
+                    </text>
+
+                    {/* Zone Concrete Share Hairline */}
                     <rect
                       x={748}
                       y={nodeTop + nodeH - 11}
                       width={176}
-                      height={isSingle ? 4.5 : 3.5}
+                      height={4}
                       rx={2}
                       fill="#10254a"
                     />
@@ -608,21 +586,21 @@ export function LiveTransitFlowGraphic({
                         x={748}
                         y={nodeTop + nodeH - 11}
                         width={Math.max(4, barW)}
-                        height={isSingle ? 4.5 : 3.5}
+                        height={4}
                         rx={2}
                         fill="url(#adaniCorridorGrad)"
                       />
                     )}
                   </g>
 
-                  {/* Clickable Arrived Mixer Badges Right on the Node */}
-                  {pt.bayMixers.slice(0, isSingle ? 6 : 2).map((arrTrip, mIdx) => {
+                  {/* Clickable Arrived Mixer Badges Above the Zone Box */}
+                  {z.zoneMixers.slice(0, 3).map((arrTrip, mIdx) => {
                     const isActiveInspect = activeInspectTrip?.id === arrTrip.id;
-                    const col = mIdx % 3;
-                    const row = Math.floor(mIdx / 3);
-                    const bx = isSingle ? 746 + col * 61 : 870 - mIdx * 56;
-                    const by = isSingle ? nodeTop - 22 - row * 19 : y - 35;
-                    const bw = isSingle ? 58 : 54;
+                    const bx = 738 + mIdx * 66;
+                    const by = nodeTop - 20;
+                    const label = arrTrip.pumpName
+                      ? `${arrTrip.tmNumber.slice(-4)}·P${arrTrip.pumpName.replace('PUMP ', '')}`
+                      : arrTrip.tmNumber.slice(-7);
                     return (
                       <g
                         key={arrTrip.id}
@@ -635,7 +613,7 @@ export function LiveTransitFlowGraphic({
                         <rect
                           x={bx}
                           y={by}
-                          width={bw}
+                          width={62}
                           height={15}
                           rx={3}
                           fill={isActiveInspect ? '#9333ea' : '#3b1c69'}
@@ -643,15 +621,15 @@ export function LiveTransitFlowGraphic({
                           strokeWidth="1"
                         />
                         <text
-                          x={bx + bw / 2}
-                          y={by + 10}
+                          x={bx + 31}
+                          y={by + 10.5}
                           textAnchor="middle"
                           fill="#ffffff"
                           fontSize="8"
                           fontWeight="700"
                           fontFamily="JetBrains Mono, monospace"
                         >
-                          {arrTrip.tmNumber.slice(-7)}
+                          {label}
                         </text>
                       </g>
                     );
@@ -782,9 +760,12 @@ export function LiveTransitFlowGraphic({
                 0,
                 RMX_PLANTS.findIndex((p) => p.id === trip.plantId),
               );
-              const tIdx = getDefaultBayIndexForPlantIndex(pIdx);
+              const tZoneIdx = Math.min(
+                UNLOADING_ZONES.length - 1,
+                Math.floor((pIdx * UNLOADING_ZONES.length) / RMX_PLANTS.length),
+              );
               const startY = plantY(pIdx);
-              const endY = pointY(tIdx);
+              const endY = zoneY(tZoneIdx);
 
               // Progress along the Bezier corridor based on SLA elapsed %
               const progress = Math.min(0.92, Math.max(0.08, trip.slaRatio / 100));
@@ -813,8 +794,7 @@ export function LiveTransitFlowGraphic({
 
               const matchesFilter =
                 (selectedPlantFilter === 'ALL' || selectedPlantFilter === trip.plantId) &&
-                (selectedPointFilter === 'ALL' ||
-                  UNLOADING_POINTS[tIdx]?.id === selectedPointFilter);
+                selectedZoneFilter === 'ALL';
 
               return (
                 <motion.g
@@ -828,7 +808,6 @@ export function LiveTransitFlowGraphic({
                   }
                   onClick={() => {
                     setSelectedTripId((prev) => (prev === trip.id ? null : trip.id));
-                    setAssignPointId(UNLOADING_POINTS[tIdx]?.id || 'UP-01');
                   }}
                   className="cursor-pointer"
                 >
@@ -911,8 +890,8 @@ export function LiveTransitFlowGraphic({
                 <span>
                   <strong className="text-white">{activeInspectTrip.plantId}</strong>{' '}
                   {activeInspectTrip.plantName}
-                  {activeInspectTrip.unloadingPointId
-                    ? ` → ${activeInspectTrip.unloadingPointId}`
+                  {activeInspectTrip.pumpName
+                    ? ` → ${activeInspectTrip.pumpName} (${activeInspectTrip.zone})`
                     : ''}
                 </span>
                 <span aria-hidden="true">·</span>
@@ -931,7 +910,7 @@ export function LiveTransitFlowGraphic({
                 >
                   {activeInspectTrip.isOverdue && <AlertTriangle className="w-3.5 h-3.5" />}
                   {activeInspectTrip.status === 'ARRIVED'
-                    ? `At bay ${formatDuration(activeInspectTrip.unloadingMs)}`
+                    ? `Unloading ${formatDuration(activeInspectTrip.unloadingMs)}`
                     : `Transit ${formatDuration(activeInspectTrip.transitMs)}`}
                 </span>
                 <span aria-hidden="true">·</span>
@@ -964,27 +943,30 @@ export function LiveTransitFlowGraphic({
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {activeInspectTrip.status === 'IN_TRANSIT' && (
                   <>
-                    {UNLOADING_POINTS.length > 1 && (
-                      <select
-                        value={assignPointId}
-                        onChange={(e) => setAssignPointId(e.target.value)}
-                        aria-label="Select arrival unloading point"
-                        className="min-h-[34px] px-2.5 py-1 text-xs font-medium bg-[#071936] border border-white/25 rounded-md text-white focus:outline-none focus:border-sky-300"
-                      >
-                        {UNLOADING_POINTS.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.id} · {u.name}
-                          </option>
-                        ))}
-                      </select>
-                    )}
+                    <select
+                      value={assignPumpId}
+                      onChange={(e) => setAssignPumpId(e.target.value)}
+                      aria-label="Select arrival unloading pump"
+                      className="min-h-[34px] px-2.5 py-1 text-xs font-mono font-semibold bg-[#071936] border border-white/25 rounded-md text-white focus:outline-none focus:border-sky-300"
+                    >
+                      {UNLOADING_ZONES.map((z) => (
+                        <optgroup key={z.id} label={`${z.id} ZONE (${z.pumpRange})`}>
+                          {getPumpsByZone(z.id).map((pump) => (
+                            <option key={pump.id} value={pump.id}>
+                              {pump.name} · {pump.zone}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
                     <button
                       type="button"
                       disabled={busyTripId === activeInspectTrip.id}
                       onClick={() =>
                         void onAcknowledgeArrival(
                           activeInspectTrip,
-                          UNLOADING_POINTS.length === 1 ? UNLOADING_POINTS[0].id : assignPointId,
+                          UNLOADING_POINTS[0]?.id || 'UP-01',
+                          assignPumpId,
                         )
                       }
                       className="min-h-[34px] px-3 py-1 text-xs font-semibold text-white bg-[#0b74b0] hover:bg-[#0e88cc] rounded-md inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
@@ -998,19 +980,43 @@ export function LiveTransitFlowGraphic({
                 )}
 
                 {activeInspectTrip.status === 'ARRIVED' && (
-                  <button
-                    type="button"
-                    disabled={busyTripId === activeInspectTrip.id}
-                    onClick={() => void onCompleteUnloading(activeInspectTrip)}
-                    className="min-h-[34px] px-3 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-md inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>
-                      {busyTripId === activeInspectTrip.id
-                        ? 'Closing...'
-                        : 'Unloading Completed'}
-                    </span>
-                  </button>
+                  <>
+                    <select
+                      value={activeInspectTrip.pumpId || ''}
+                      disabled={busyTripId === activeInspectTrip.id}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          void onUpdateTripPump(activeInspectTrip, e.target.value);
+                        }
+                      }}
+                      aria-label="Change active unloading pump"
+                      className="min-h-[34px] px-2.5 py-1 text-xs font-mono font-semibold bg-[#071936] border border-white/25 rounded-md text-white focus:outline-none focus:border-purple-300"
+                    >
+                      {!activeInspectTrip.pumpId && <option value="">Select Pump...</option>}
+                      {UNLOADING_ZONES.map((z) => (
+                        <optgroup key={z.id} label={`${z.id} ZONE`}>
+                          {getPumpsByZone(z.id).map((pump) => (
+                            <option key={pump.id} value={pump.id}>
+                              {pump.name} · {pump.zone}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={busyTripId === activeInspectTrip.id}
+                      onClick={() => void onCompleteUnloading(activeInspectTrip)}
+                      className="min-h-[34px] px-3 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-md inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        {busyTripId === activeInspectTrip.id
+                          ? 'Closing...'
+                          : 'Unloading Completed'}
+                      </span>
+                    </button>
+                  </>
                 )}
 
                 <button
@@ -1042,7 +1048,7 @@ export function LiveTransitFlowGraphic({
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-blue-100/75">
               <div>
                 {inTransitTrips.length > 0 || arrivedTrips.length > 0
-                  ? `${inTransitTrips.length} in transit · ${arrivedTrips.length} at ${UNLOADING_POINTS[0]?.name ?? 'Unloading point'} · Click any mixer truck to inspect, confirm arrival, or complete unloading.`
+                  ? `${inTransitTrips.length} in transit · ${arrivedTrips.length} unloading across SOUTH / EAST / NORTH · Click any mixer truck or zone to inspect.`
                   : 'Continuous concrete corridor standing by · Dispatch a transit mixer from any RMX plant to watch live progression into the monolith.'}
               </div>
               <div className="font-mono text-[11px] text-blue-200/60 tabular-nums shrink-0">

@@ -20,9 +20,11 @@ import {
   generateTripCode,
   getPlantById,
   getPointById,
+  getPumpById,
   normalizeTmId,
   RMX_PLANTS,
   UNLOADING_POINTS,
+  UNLOADING_PUMPS,
 } from '../constants/stations';
 import type {
   LiveAppState,
@@ -31,6 +33,7 @@ import type {
   ProjectConfig,
   TripRecord,
   TripStatus,
+  UnloadingZone,
 } from '../types/domain';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
@@ -98,6 +101,11 @@ function mapConfigDoc(data: DocumentData | undefined): ProjectConfig {
   };
 }
 
+function normalizeZone(raw: unknown): UnloadingZone | '' {
+  if (raw === 'SOUTH' || raw === 'EAST' || raw === 'NORTH') return raw;
+  return '';
+}
+
 function mapTripDoc(id: string, data: DocumentData): TripRecord {
   const nowIso = new Date().toISOString();
   const status = (data.status as TripStatus) || 'IN_TRANSIT';
@@ -106,6 +114,10 @@ function mapTripDoc(id: string, data: DocumentData): TripRecord {
     status === 'IN_TRANSIT' ? null : tsToIso(data.arrivedAt, nowIso);
   const completedAt =
     status === 'COMPLETED' ? tsToIso(data.completedAt, nowIso) : null;
+  const pumpId = String(data.pumpId || '');
+  const pump = pumpId ? getPumpById(pumpId) : undefined;
+  const pumpName = String(data.pumpName || pump?.name || '');
+  const zone = normalizeZone(data.zone) || (pump ? pump.zone : '');
 
   return {
     id,
@@ -120,6 +132,9 @@ function mapTripDoc(id: string, data: DocumentData): TripRecord {
     dispatchedAt,
     unloadingPointId: String(data.unloadingPointId || ''),
     unloadingPointName: String(data.unloadingPointName || ''),
+    pumpId,
+    pumpName,
+    zone,
     receiverName: String(data.receiverName || ''),
     arrivedAt,
     completedAt,
@@ -427,6 +442,9 @@ export async function dispatchTransitMixer(
         dispatchedAt: serverTimestamp(),
         unloadingPointId: '',
         unloadingPointName: '',
+        pumpId: '',
+        pumpName: '',
+        zone: '',
         receiverUid: '',
         receiverName: '',
         arrivedAt: null,
@@ -470,6 +488,9 @@ export async function dispatchTransitMixer(
       dispatchedAt: nowIso,
       unloadingPointId: '',
       unloadingPointName: '',
+      pumpId: '',
+      pumpName: '',
+      zone: '',
       receiverName: '',
       arrivedAt: null,
       completedAt: null,
@@ -483,11 +504,16 @@ export async function dispatchTransitMixer(
 export async function acknowledgeArrival(params: {
   tripId: string;
   pointId: string;
+  pumpId: string;
   receiverName: string;
 }): Promise<{ trip: TripRecord; state?: LiveAppState }> {
   const point = getPointById(params.pointId);
   if (!point) {
     throw new Error('Selected unloading point is invalid.');
+  }
+  const pump = getPumpById(params.pumpId);
+  if (!pump) {
+    throw new Error('Please select a valid pump (PUMP 1–15) for unloading.');
   }
 
   const receiverName =
@@ -518,6 +544,9 @@ export async function acknowledgeArrival(params: {
         status: 'ARRIVED',
         unloadingPointId: point.id,
         unloadingPointName: point.name,
+        pumpId: pump.id,
+        pumpName: pump.name,
+        zone: pump.zone,
         receiverUid: actorUid,
         receiverName,
         arrivedAt: serverTimestamp(),
@@ -535,6 +564,9 @@ export async function acknowledgeArrival(params: {
         status: 'ARRIVED',
         unloadingPointId: point.id,
         unloadingPointName: point.name,
+        pumpId: pump.id,
+        pumpName: pump.name,
+        zone: pump.zone,
         receiverName,
         arrivedAt: nowIso,
         updatedAt: nowIso,
@@ -557,9 +589,70 @@ export async function acknowledgeArrival(params: {
   return { trip: updatedTrip };
 }
 
+export async function updateTripPump(
+  tripId: string,
+  pumpId: string,
+): Promise<{ trip: TripRecord }> {
+  const pump = getPumpById(pumpId);
+  if (!pump) {
+    throw new Error('Please select a valid pump (PUMP 1–15).');
+  }
+  const tripRef = doc(db, TRIPS_COLLECTION, tripId);
+  const nowIso = new Date().toISOString();
+  let updatedTrip: TripRecord | null = null;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const tripSnap = await tx.get(tripRef);
+      if (!tripSnap.exists()) {
+        throw new Error('Trip not found.');
+      }
+      const tripData = tripSnap.data();
+      if (tripData.status !== 'ARRIVED') {
+        throw new Error('Only mixers currently unloading on site can switch pumps.');
+      }
+
+      tx.update(tripRef, {
+        pumpId: pump.id,
+        pumpName: pump.name,
+        zone: pump.zone,
+        updatedAt: serverTimestamp(),
+      });
+
+      updatedTrip = {
+        ...mapTripDoc(tripSnap.id, tripData),
+        pumpId: pump.id,
+        pumpName: pump.name,
+        zone: pump.zone,
+        updatedAt: nowIso,
+      };
+    });
+  } catch (error) {
+    if (isFatalFirestoreError(error)) {
+      handleFirestoreError(error, OperationType.UPDATE, `${TRIPS_COLLECTION}/${tripId}`);
+    }
+    if (isContentionError(error)) {
+      throw new Error('Another operator updated this mixer. Live status synced.');
+    }
+    throw error;
+  }
+
+  if (!updatedTrip) {
+    throw new Error('Failed to update unloading pump.');
+  }
+
+  return { trip: updatedTrip };
+}
+
 export async function completeUnloading(
   tripId: string,
+  pumpId?: string,
 ): Promise<{ trip: TripRecord; state?: LiveAppState }> {
+  const selectedPump = pumpId ? getPumpById(pumpId) : undefined;
+  if (pumpId && !selectedPump) {
+    throw new Error('Selected unloading pump is invalid.');
+  }
+
   const tripRef = doc(db, TRIPS_COLLECTION, tripId);
   const nowIso = new Date().toISOString();
   let updatedTrip: TripRecord | null = null;
@@ -584,11 +677,18 @@ export async function completeUnloading(
       const nextTrips = Number(mixerData.totalTrips || 0) + 1;
       const nextVol = Number((Number(mixerData.totalVolumeM3 || 0) + Number(tripData.quantityM3 || 0)).toFixed(2));
 
-      tx.update(tripRef, {
+      const tripUpdate: Record<string, unknown> = {
         status: 'COMPLETED',
         completedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (selectedPump) {
+        tripUpdate.pumpId = selectedPump.id;
+        tripUpdate.pumpName = selectedPump.name;
+        tripUpdate.zone = selectedPump.zone;
+      }
+
+      tx.update(tripRef, tripUpdate);
 
       tx.update(mixerRef, {
         status: 'AVAILABLE',
@@ -598,9 +698,13 @@ export async function completeUnloading(
         updatedAt: serverTimestamp(),
       });
 
+      const baseTrip = mapTripDoc(tripSnap.id, tripData);
       updatedTrip = {
-        ...mapTripDoc(tripSnap.id, tripData),
+        ...baseTrip,
         status: 'COMPLETED',
+        pumpId: selectedPump ? selectedPump.id : baseTrip.pumpId,
+        pumpName: selectedPump ? selectedPump.name : baseTrip.pumpName,
+        zone: selectedPump ? selectedPump.zone : baseTrip.zone,
         completedAt: nowIso,
         updatedAt: nowIso,
       };
@@ -838,6 +942,7 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         dispatchedAgoMin: 46,
         arrivedAgoMin: 14,
         pointIndex: 0,
+        pumpIndex: 1,
         notes: 'M40 Grade · Unloading in progress',
       },
       {
@@ -849,6 +954,7 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         dispatchedAgoMin: 38,
         arrivedAgoMin: 7,
         pointIndex: 0,
+        pumpIndex: 7,
         notes: 'M35 Grade · Active discharge',
       },
       {
@@ -861,6 +967,7 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         arrivedAgoMin: 78,
         completedAgoMin: 52,
         pointIndex: 0,
+        pumpIndex: 2,
         notes: 'M40 Grade · Cleared & washed out',
       },
       {
@@ -873,6 +980,7 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         arrivedAgoMin: 61,
         completedAgoMin: 34,
         pointIndex: 0,
+        pumpIndex: 12,
         notes: 'M40 Grade · Ready for re-dispatch',
       },
     ];
@@ -881,6 +989,7 @@ export async function seedDemoShift(): Promise<LiveAppState> {
     for (const item of demoEntries) {
       const plant = RMX_PLANTS[item.plantIndex];
       const point = item.pointIndex !== undefined ? UNLOADING_POINTS[item.pointIndex] : undefined;
+      const pump = item.pumpIndex !== undefined ? UNLOADING_PUMPS[item.pumpIndex] : undefined;
       const tmId = normalizeTmId(item.tmNumber);
 
       const tripRef = doc(db, TRIPS_COLLECTION, item.code);
@@ -899,6 +1008,9 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         dispatchedAt: Timestamp.fromMillis(nowMs - item.dispatchedAgoMin * min),
         unloadingPointId: point ? point.id : '',
         unloadingPointName: point ? point.name : '',
+        pumpId: pump ? pump.id : '',
+        pumpName: pump ? pump.name : '',
+        zone: pump ? pump.zone : '',
         receiverUid: point ? actorUid : '',
         receiverName: point ? 'Site Receiver' : '',
         arrivedAt:

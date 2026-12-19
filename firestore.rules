@@ -49,7 +49,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'tripCode', 'tmId', 'tmNumber', 'plantId', 'plantName', 'quantityM3', 'status',
           'dispatcherUid', 'dispatcherName', 'dispatchedAt',
-          'unloadingPointId', 'unloadingPointName', 'receiverUid', 'receiverName',
+          'unloadingPointId', 'unloadingPointName', 'pumpId', 'pumpName', 'zone',
+          'receiverUid', 'receiverName',
           'arrivedAt', 'completedAt', 'hasDriverContact', 'notes', 'createdAt', 'updatedAt'
         ]) &&
         data.tripCode is string && data.tripCode.size() >= 4 && data.tripCode.size() <= 24 && data.tripCode.matches('^[A-Z0-9_\\-]+$') &&
@@ -64,6 +65,9 @@ service cloud.firestore {
         data.dispatchedAt is timestamp &&
         data.unloadingPointId is string && data.unloadingPointId.size() <= 16 && data.unloadingPointId.matches('^(|UP-0[1-5])$') &&
         data.unloadingPointName is string && data.unloadingPointName.size() <= 64 &&
+        (!('pumpId' in data) || (data.pumpId is string && data.pumpId.size() <= 16 && data.pumpId.matches('^(|PUMP-(0[1-9]|1[0-5]))$'))) &&
+        (!('pumpName' in data) || (data.pumpName is string && data.pumpName.size() <= 24)) &&
+        (!('zone' in data) || (data.zone is string && data.zone.size() <= 16 && data.zone.matches('^(|SOUTH|EAST|NORTH)$'))) &&
         data.receiverUid is string && data.receiverUid.size() <= 128 &&
         data.receiverName is string && data.receiverName.size() <= 80 &&
         (data.arrivedAt == null || data.arrivedAt is timestamp) &&
@@ -140,6 +144,9 @@ service cloud.firestore {
 
       allow create: if isValidId(tripId) &&
         isValidTrip(incoming()) &&
+        ('pumpId' in incoming()) &&
+        ('pumpName' in incoming()) &&
+        ('zone' in incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
           // Standard Dispatch Action (enforces atomic lock on mixers/{tmId})
@@ -147,6 +154,9 @@ service cloud.firestore {
             incoming().status == 'IN_TRANSIT' &&
             incoming().unloadingPointId == '' &&
             incoming().unloadingPointName == '' &&
+            incoming().pumpId == '' &&
+            incoming().pumpName == '' &&
+            incoming().zone == '' &&
             incoming().receiverUid == '' &&
             incoming().receiverName == '' &&
             incoming().arrivedAt == null &&
@@ -159,6 +169,9 @@ service cloud.firestore {
           (
             incoming().status == 'ARRIVED' &&
             incoming().unloadingPointId.matches('^UP-0[1-5]$') &&
+            incoming().pumpId.matches('^PUMP-(0[1-9]|1[0-5])$') &&
+            incoming().pumpName.size() >= 5 &&
+            incoming().zone.matches('^(SOUTH|EAST|NORTH)$') &&
             incoming().arrivedAt is timestamp &&
             incoming().arrivedAt <= request.time &&
             incoming().completedAt == null &&
@@ -170,6 +183,9 @@ service cloud.firestore {
           (
             incoming().status == 'COMPLETED' &&
             incoming().unloadingPointId.matches('^UP-0[1-5]$') &&
+            incoming().pumpId.matches('^PUMP-(0[1-9]|1[0-5])$') &&
+            incoming().pumpName.size() >= 5 &&
+            incoming().zone.matches('^(SOUTH|EAST|NORTH)$') &&
             incoming().arrivedAt is timestamp &&
             incoming().completedAt is timestamp &&
             incoming().completedAt <= request.time &&
@@ -193,31 +209,69 @@ service cloud.firestore {
         incoming().hasDriverContact == existing().hasDriverContact &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          // Action 1: Acknowledge Arrival (IN_TRANSIT -> ARRIVED)
+          // Action 1: Acknowledge Arrival & Select Pump (IN_TRANSIT -> ARRIVED)
           (
             existing().status == 'IN_TRANSIT' &&
             incoming().status == 'ARRIVED' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'unloadingPointId', 'unloadingPointName', 'receiverUid', 'receiverName', 'arrivedAt', 'updatedAt'
+              'status', 'unloadingPointId', 'unloadingPointName', 'pumpId', 'pumpName', 'zone',
+              'receiverUid', 'receiverName', 'arrivedAt', 'updatedAt'
             ]) &&
+            ('pumpId' in incoming()) &&
+            ('pumpName' in incoming()) &&
+            ('zone' in incoming()) &&
             incoming().unloadingPointId.matches('^UP-0[1-5]$') &&
             incoming().unloadingPointName.size() >= 2 &&
+            incoming().pumpId.matches('^PUMP-(0[1-9]|1[0-5])$') &&
+            incoming().pumpName.size() >= 5 &&
+            incoming().zone.matches('^(SOUTH|EAST|NORTH)$') &&
             incoming().receiverUid.size() >= 1 &&
             incoming().receiverName.size() >= 1 &&
             incoming().arrivedAt == request.time &&
             incoming().completedAt == null &&
             getAfter(/databases/$(database)/documents/mixers/$(existing().tmId)).data.status == 'ARRIVED'
           ) ||
-          // Action 2: Unloading Completed (ARRIVED -> COMPLETED)
+          // Action 2: Unloading Completed (ARRIVED -> COMPLETED, optional pump confirmation/update)
           (
             existing().status == 'ARRIVED' &&
             incoming().status == 'COMPLETED' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'completedAt', 'updatedAt'
+              'status', 'pumpId', 'pumpName', 'zone', 'completedAt', 'updatedAt'
             ]) &&
+            (
+              !incoming().diff(existing()).affectedKeys().hasAny(['pumpId', 'pumpName', 'zone']) ||
+              (
+                ('pumpId' in incoming()) &&
+                ('pumpName' in incoming()) &&
+                ('zone' in incoming()) &&
+                incoming().pumpId.matches('^PUMP-(0[1-9]|1[0-5])$') &&
+                incoming().pumpName.size() >= 5 &&
+                incoming().zone.matches('^(SOUTH|EAST|NORTH)$')
+              )
+            ) &&
             incoming().completedAt == request.time &&
             getAfter(/databases/$(database)/documents/mixers/$(existing().tmId)).data.status == 'AVAILABLE' &&
             getAfter(/databases/$(database)/documents/mixers/$(existing().tmId)).data.activeTripId == ''
+          ) ||
+          // Action 3: Reassign Pump While Unloading (ARRIVED -> ARRIVED)
+          (
+            existing().status == 'ARRIVED' &&
+            incoming().status == 'ARRIVED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'pumpId', 'pumpName', 'zone', 'updatedAt'
+            ]) &&
+            ('pumpId' in incoming()) &&
+            ('pumpName' in incoming()) &&
+            ('zone' in incoming()) &&
+            incoming().pumpId.matches('^PUMP-(0[1-9]|1[0-5])$') &&
+            incoming().pumpName.size() >= 5 &&
+            incoming().zone.matches('^(SOUTH|EAST|NORTH)$') &&
+            incoming().unloadingPointId == existing().unloadingPointId &&
+            incoming().unloadingPointName == existing().unloadingPointName &&
+            incoming().receiverUid == existing().receiverUid &&
+            incoming().receiverName == existing().receiverName &&
+            incoming().arrivedAt == existing().arrivedAt &&
+            incoming().completedAt == null
           )
         );
 

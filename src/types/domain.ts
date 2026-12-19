@@ -2,6 +2,8 @@ export type TripStatus = 'IN_TRANSIT' | 'ARRIVED' | 'COMPLETED';
 
 export type MixerStatus = 'AVAILABLE' | 'IN_TRANSIT' | 'ARRIVED';
 
+export type UnloadingZone = 'SOUTH' | 'EAST' | 'NORTH';
+
 export interface ProjectConfig {
   projectName: string;
   targetVolumeM3: number;
@@ -24,6 +26,9 @@ export interface TripRecord {
   dispatchedAt: string;
   unloadingPointId: string;
   unloadingPointName: string;
+  pumpId: string;
+  pumpName: string;
+  zone: UnloadingZone | '';
   receiverName: string;
   arrivedAt: string | null;
   completedAt: string | null;

@@ -34,7 +34,7 @@
     },
     "Trip": {
       "title": "Trip",
-      "description": "Single concrete delivery trip from one of the 12 RMX plants to one of the 5 unloading points.",
+      "description": "Single concrete delivery trip from one of the 12 RMX plants to the site unloading point and assigned pump (PUMP 1-15 across SOUTH, EAST, NORTH zones).",
       "type": "object",
       "properties": {
         "tripCode": {
@@ -96,6 +96,20 @@
           "type": "string",
           "maxLength": 64
         },
+        "pumpId": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(|PUMP-(0[1-9]|1[0-5]))$"
+        },
+        "pumpName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "zone": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(|SOUTH|EAST|NORTH)$"
+        },
         "receiverUid": {
           "type": "string",
           "maxLength": 128
@@ -141,6 +155,9 @@
         "dispatchedAt",
         "unloadingPointId",
         "unloadingPointName",
+        "pumpId",
+        "pumpName",
+        "zone",
         "receiverUid",
         "receiverName",
         "arrivedAt",

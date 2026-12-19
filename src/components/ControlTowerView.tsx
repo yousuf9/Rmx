@@ -22,9 +22,11 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   formatDuration,
   formatShortTime,
-  getDefaultBayIdForPlant,
+  getPumpsByZone,
   RMX_PLANTS,
   UNLOADING_POINTS,
+  UNLOADING_PUMPS,
+  UNLOADING_ZONES,
 } from '../constants/stations';
 import {
   acknowledgeArrival,
@@ -34,6 +36,7 @@ import {
   resetShiftData,
   seedDemoShift,
   updateProjectConfig,
+  updateTripPump,
   verifyClearShiftPassword,
 } from '../lib/api';
 import type { LiveAppState, ProjectConfig, TripRecord } from '../types/domain';
@@ -69,7 +72,7 @@ export function ControlTowerView({
   const [slaTickMs, setSlaTickMs] = useState(() => Date.now());
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [plantFilter, setPlantFilter] = useState<string>('ALL');
-  const [pointFilter, setPointFilter] = useState<string>('ALL');
+  const [zoneFilter, setZoneFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleTripLimit, setVisibleTripLimit] = useState(50);
   const [wallboardOpen, setWallboardOpen] = useState(false);
@@ -82,7 +85,8 @@ export function ControlTowerView({
   const [clearError, setClearError] = useState<string | null>(null);
   const [deletingTripId, setDeletingTripId] = useState<string | null>(null);
   const [busyTripId, setBusyTripId] = useState<string | null>(null);
-  const [issueBayChoice, setIssueBayChoice] = useState<Record<string, string>>({});
+  const [issuePumpChoice, setIssuePumpChoice] = useState<Record<string, string>>({});
+  const [rowPumpChoice, setRowPumpChoice] = useState<Record<string, string>>({});
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const [contactCache, setContactCache] = useState<Record<string, string | null>>({});
@@ -105,7 +109,7 @@ export function ControlTowerView({
 
   useEffect(() => {
     setVisibleTripLimit(50);
-  }, [statusFilter, plantFilter, pointFilter, searchQuery]);
+  }, [statusFilter, plantFilter, zoneFilter, searchQuery]);
 
   useEffect(() => {
     setDraftName(config.projectName);
@@ -216,9 +220,9 @@ export function ControlTowerView({
         if (statusFilter === 'ARRIVED' && t.status !== 'ARRIVED') return false;
         if (statusFilter === 'COMPLETED' && t.status !== 'COMPLETED') return false;
         if (plantFilter !== 'ALL' && t.plantId !== plantFilter) return false;
-        if (pointFilter !== 'ALL' && t.unloadingPointId !== pointFilter) return false;
+        if (zoneFilter !== 'ALL' && t.zone !== zoneFilter) return false;
         if (q) {
-          const hay = `${t.tmNumber} ${t.tripCode} ${t.plantId} ${t.plantName} ${t.unloadingPointId} ${t.unloadingPointName}`.toLowerCase();
+          const hay = `${t.tmNumber} ${t.tripCode} ${t.plantId} ${t.plantName} ${t.pumpName} ${t.zone} ${t.unloadingPointId} ${t.unloadingPointName}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -230,7 +234,7 @@ export function ControlTowerView({
         if (rank(a.status) !== rank(b.status)) return rank(a.status) - rank(b.status);
         return b.dispatchMs - a.dispatchMs;
       });
-  }, [enrichedTrips, statusFilter, plantFilter, pointFilter, searchQuery]);
+  }, [enrichedTrips, statusFilter, plantFilter, zoneFilter, searchQuery]);
 
   const visibleTrips = useMemo(
     () => filteredTrips.slice(0, visibleTripLimit),
@@ -255,23 +259,91 @@ export function ControlTowerView({
     return rows.map((r) => ({ ...r, sharePct: (r.totalM3 / maxM3) * 100 }));
   }, [trips]);
 
-  const pointStats = useMemo(() => {
-    const isSinglePoint = UNLOADING_POINTS.length === 1;
-    return UNLOADING_POINTS.map((point) => {
+  const zoneStats = useMemo(() => {
+    const rows = UNLOADING_ZONES.map((zoneMeta) => {
       let unloadingNow = 0;
+      let unloadingM3 = 0;
       let completedTrips = 0;
       let receivedM3 = 0;
+      const activeMixers: TripRecord[] = [];
+
+      const zonePumps = getPumpsByZone(zoneMeta.id).map((pump) => {
+        const activeOnPump: TripRecord[] = [];
+        let pumpUnloadingM3 = 0;
+        let pumpCompletedTrips = 0;
+        let pumpPlacedM3 = 0;
+
+        for (const t of trips) {
+          if (t.pumpId === pump.id) {
+            if (t.status === 'ARRIVED') {
+              activeOnPump.push(t);
+              pumpUnloadingM3 += t.quantityM3;
+            } else if (t.status === 'COMPLETED') {
+              pumpCompletedTrips += 1;
+              pumpPlacedM3 += t.quantityM3;
+            }
+          }
+        }
+        return {
+          ...pump,
+          activeOnPump,
+          pumpUnloadingM3,
+          pumpCompletedTrips,
+          pumpPlacedM3,
+        };
+      });
+
       for (const t of trips) {
-        if (isSinglePoint || t.unloadingPointId === point.id) {
-          if (t.status === 'ARRIVED') unloadingNow += 1;
-          if (t.status === 'COMPLETED') {
+        if (t.zone === zoneMeta.id) {
+          if (t.status === 'ARRIVED') {
+            unloadingNow += 1;
+            unloadingM3 += t.quantityM3;
+            activeMixers.push(t);
+          } else if (t.status === 'COMPLETED') {
             completedTrips += 1;
             receivedM3 += t.quantityM3;
           }
         }
       }
-      return { ...point, unloadingNow, completedTrips, receivedM3 };
+
+      const activePumpCount = zonePumps.filter((p) => p.activeOnPump.length > 0).length;
+
+      return {
+        ...zoneMeta,
+        unloadingNow,
+        unloadingM3,
+        completedTrips,
+        receivedM3,
+        activeMixers,
+        activePumpCount,
+        pumps: zonePumps,
+      };
     });
+
+    const maxPlacedM3 = Math.max(1, ...rows.map((r) => r.receivedM3));
+    return rows.map((r) => ({
+      ...r,
+      sharePct: (r.receivedM3 / maxPlacedM3) * 100,
+    }));
+  }, [trips]);
+
+  const unassignedZoneStats = useMemo(() => {
+    let unloadingNow = 0;
+    let unloadingM3 = 0;
+    let completedTrips = 0;
+    let receivedM3 = 0;
+    for (const t of trips) {
+      if (!t.zone) {
+        if (t.status === 'ARRIVED') {
+          unloadingNow += 1;
+          unloadingM3 += t.quantityM3;
+        } else if (t.status === 'COMPLETED') {
+          completedTrips += 1;
+          receivedM3 += t.quantityM3;
+        }
+      }
+    }
+    return { unloadingNow, unloadingM3, completedTrips, receivedM3 };
   }, [trips]);
 
   const issueLists = useMemo(() => {
@@ -281,14 +353,14 @@ export function ControlTowerView({
     const watch = enrichedTrips
       .filter((t) => t.isWarning)
       .sort((a, b) => b.transitMs - a.transitMs);
-    const congestedBays = pointStats.filter((p) => p.unloadingNow >= 2);
+    const busyZones = zoneStats.filter((z) => z.unloadingNow >= 3);
     return {
       overdue,
       watch,
-      congestedBays,
-      totalCount: overdue.length + watch.length + congestedBays.length,
+      busyZones,
+      totalCount: overdue.length + watch.length + busyZones.length,
     };
-  }, [enrichedTrips, pointStats]);
+  }, [enrichedTrips, zoneStats]);
 
   const overdueTripIds = useMemo(() => {
     const ids = new Set<string>();
@@ -322,24 +394,26 @@ export function ControlTowerView({
       }
       const arrMs = parseIsoMs(trip.arrivedAt);
       if (arrMs !== null) {
+        const pumpTag = trip.pumpName ? `${trip.pumpName} (${trip.zone} Zone)` : trip.unloadingPointName;
         events.push({
           key: `${trip.id}-arr`,
           trip,
           kind: 'ARRIVED',
           atMs: arrMs,
-          headline: `${trip.tmNumber} arrived at ${trip.unloadingPointId}`,
+          headline: `${trip.tmNumber} unloading at ${pumpTag}`,
           detail: `${trip.quantityM3.toFixed(1)} m³ unloading · ${trip.unloadingPointName}`,
         });
       }
       const compMs = parseIsoMs(trip.completedAt);
       if (compMs !== null) {
+        const pumpTag = trip.pumpName ? `${trip.pumpName} (${trip.zone} Zone)` : trip.unloadingPointName;
         events.push({
           key: `${trip.id}-comp`,
           trip,
           kind: 'COMPLETED',
           atMs: compMs,
           headline: `${trip.tmNumber} placed ${trip.quantityM3.toFixed(1)} m³`,
-          detail: `Closed at ${trip.unloadingPointId} ${trip.unloadingPointName} · Mixer released`,
+          detail: `Closed at ${pumpTag} · Mixer released`,
         });
       }
     }
@@ -430,13 +504,14 @@ export function ControlTowerView({
     }
   };
 
-  const handleQuickArrive = async (trip: TripRecord, pointId: string) => {
+  const handleQuickArrive = async (trip: TripRecord, pointId: string, pumpId: string) => {
     setBusyTripId(trip.id);
     setBannerError(null);
     try {
       const result = await acknowledgeArrival({
         tripId: trip.id,
         pointId,
+        pumpId,
         receiverName: 'Control Tower',
       });
       if (result.state) {
@@ -445,6 +520,19 @@ export function ControlTowerView({
     } catch (err) {
       const e = err as Error;
       setBannerError(e.message || 'Unable to acknowledge arrival.');
+    } finally {
+      setBusyTripId(null);
+    }
+  };
+
+  const handleQuickSwitchPump = async (trip: TripRecord, pumpId: string) => {
+    setBusyTripId(trip.id);
+    setBannerError(null);
+    try {
+      await updateTripPump(trip.id, pumpId);
+    } catch (err) {
+      const e = err as Error;
+      setBannerError(e.message || 'Unable to switch unloading pump.');
     } finally {
       setBusyTripId(null);
     }
@@ -498,6 +586,8 @@ export function ControlTowerView({
       'Quantity (m3)',
       'Dispatched At',
       'Unloading Point',
+      'Pump',
+      'Zone',
       'Arrived At',
       'Completed At',
       'Notes',
@@ -510,6 +600,8 @@ export function ControlTowerView({
       t.quantityM3.toFixed(2),
       t.dispatchedAt,
       t.unloadingPointId ? `${t.unloadingPointId} ${t.unloadingPointName}` : '',
+      t.pumpName || '',
+      t.zone || '',
       t.arrivedAt || '',
       t.completedAt || '',
       t.notes.replace(/"/g, '""'),
@@ -848,16 +940,127 @@ export function ControlTowerView({
         completedM3={metrics.completedM3}
         activeM3={metrics.activeM3}
         selectedPlantFilter={plantFilter}
-        selectedPointFilter={pointFilter}
+        selectedZoneFilter={zoneFilter}
         onSelectPlant={(id) => setPlantFilter(plantFilter === id ? 'ALL' : id)}
-        onSelectPoint={(id) => setPointFilter(pointFilter === id ? 'ALL' : id)}
+        onSelectZone={(z) => setZoneFilter(zoneFilter === z ? 'ALL' : z)}
         onAcknowledgeArrival={handleQuickArrive}
         onCompleteUnloading={handleQuickComplete}
+        onUpdateTripPump={handleQuickSwitchPump}
         onDeleteTrip={handleDeleteTrip}
         onRevealContact={handleRevealContact}
         contactCache={contactCache}
         busyTripId={busyTripId}
       />
+
+      {/* Zone-Wise Unloading Breakdown (SOUTH, EAST, NORTH across 15 Pumps) */}
+      <section className="bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
+        <div className="px-5 py-4 border-b border-[#dce4f0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-[#071936]">
+              Zone-Wise Unloading Status · SOUTH, EAST &amp; NORTH (15 Pumps)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Live active mixers, active pumps, and placed concrete volume per site zone — click a
+              zone card to filter the ledger
+            </p>
+          </div>
+          {zoneFilter !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => setZoneFilter('ALL')}
+              className="text-xs font-semibold text-[#0b74b0] hover:text-[#071936] self-start sm:self-auto cursor-pointer"
+            >
+              Show All Zones
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-[#dce4f0]">
+          {zoneStats.map((z) => {
+            const isSelected = zoneFilter === z.id;
+            return (
+              <div
+                key={z.id}
+                onClick={() => setZoneFilter(zoneFilter === z.id ? 'ALL' : z.id)}
+                className={`p-5 space-y-3.5 transition-colors cursor-pointer ${
+                  isSelected ? 'bg-[#75479c]/10' : 'hover:bg-[#f7faff]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-sm font-bold text-[#071936]">
+                        {z.id} ZONE
+                      </span>
+                      {z.unloadingNow > 0 && (
+                        <span className="font-mono text-[11px] font-bold text-[#75479c]">
+                          · {z.unloadingNow} unloading
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-500 mt-0.5 font-mono">
+                      {z.pumpRange} ({z.pumpCount} pumps)
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="font-mono text-base font-bold text-[#071936] tabular-nums">
+                      {z.receivedM3.toFixed(1)}{' '}
+                      <span className="text-xs font-normal text-slate-500">m³</span>
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                      {z.completedTrips} done · {z.unloadingM3.toFixed(1)} m³ live
+                    </div>
+                  </div>
+                </div>
+
+                <div className="w-full h-1.5 bg-[#eaf0f8] rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-adani-spectrum rounded-full transition-all duration-300"
+                    style={{ width: `${z.receivedM3 > 0 ? Math.max(8, z.sharePct) : 0}%` }}
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {z.pumps.map((pump) => {
+                    const isBusy = pump.activeOnPump.length > 0;
+                    return (
+                      <div
+                        key={pump.id}
+                        className={`px-2 py-1.5 rounded-md border text-[11px] ${
+                          isBusy
+                            ? 'bg-purple-50 border-purple-300 text-[#75479c]'
+                            : pump.pumpPlacedM3 > 0
+                              ? 'bg-[#f7f9fc] border-[#dce4f0] text-[#071936]'
+                              : 'bg-white border-[#eaf0f8] text-slate-500'
+                        }`}
+                      >
+                        <div className="font-mono font-bold truncate">{pump.name}</div>
+                        <div className="font-mono text-[10px] truncate tabular-nums">
+                          {isBusy
+                            ? `${pump.activeOnPump[0].tmNumber.slice(-4)} (${pump.pumpUnloadingM3.toFixed(0)}m³)`
+                            : pump.pumpPlacedM3 > 0
+                              ? `${pump.pumpPlacedM3.toFixed(1)} m³`
+                              : 'Ready'}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {(unassignedZoneStats.unloadingNow > 0 || unassignedZoneStats.completedTrips > 0) && (
+          <div className="px-5 py-2.5 border-t border-[#eaf0f8] bg-[#f7f9fc] text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
+            <span>Prior shift entries before pump assignment:</span>
+            <span className="font-mono font-semibold text-[#071936] tabular-nums">
+              {unassignedZoneStats.receivedM3.toFixed(1)} m³ ({unassignedZoneStats.completedTrips}{' '}
+              done) · {unassignedZoneStats.unloadingNow} unloading
+            </span>
+          </div>
+        )}
+      </section>
 
       {/* Interactive Issue & SLA Radar + Live Continuous Concrete Activity Feed */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -867,7 +1070,7 @@ export function ControlTowerView({
             <div>
               <h2 className="text-sm font-bold text-[#071936]">Live Issue &amp; SLA Radar</h2>
               <p className="text-xs text-slate-500">
-                Real-time workability SLA alerts and bay queue congestion
+                Real-time workability SLA alerts and zone unloading load
               </p>
             </div>
             <span
@@ -902,7 +1105,7 @@ export function ControlTowerView({
           ) : (
             <div className="divide-y divide-[#eaf0f8] max-h-[380px] overflow-y-auto">
               {issueLists.overdue.map((trip) => {
-                const defaultBay = issueBayChoice[trip.id] || getDefaultBayIdForPlant(trip.plantId);
+                const chosenPumpId = issuePumpChoice[trip.id] || UNLOADING_PUMPS[0]?.id || 'PUMP-01';
                 const cachedContact = contactCache[trip.id];
                 return (
                   <div key={`iss-ov-${trip.id}`} className="p-4 bg-rose-50/60 space-y-2.5">
@@ -941,26 +1144,34 @@ export function ControlTowerView({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {UNLOADING_POINTS.length > 1 && (
-                        <select
-                          value={defaultBay}
-                          onChange={(e) =>
-                            setIssueBayChoice((prev) => ({ ...prev, [trip.id]: e.target.value }))
-                          }
-                          aria-label={`Select unloading point for ${trip.tmNumber}`}
-                          className="min-h-[32px] px-2 py-1 text-xs font-medium bg-white border border-rose-200 rounded-md text-[#071936]"
-                        >
-                          {UNLOADING_POINTS.map((u) => (
-                            <option key={u.id} value={u.id}>
-                              {u.id} · {u.name}
-                            </option>
-                          ))}
-                        </select>
-                      )}
+                      <select
+                        value={chosenPumpId}
+                        onChange={(e) =>
+                          setIssuePumpChoice((prev) => ({ ...prev, [trip.id]: e.target.value }))
+                        }
+                        aria-label={`Select unloading pump for ${trip.tmNumber}`}
+                        className="min-h-[32px] px-2 py-1 text-xs font-mono font-semibold bg-white border border-rose-200 rounded-md text-[#071936]"
+                      >
+                        {UNLOADING_ZONES.map((z) => (
+                          <optgroup key={z.id} label={`${z.id} ZONE (${z.pumpRange})`}>
+                            {getPumpsByZone(z.id).map((pump) => (
+                              <option key={pump.id} value={pump.id}>
+                                {pump.name} · {pump.zone}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
                       <button
                         type="button"
                         disabled={busyTripId === trip.id}
-                        onClick={() => void handleQuickArrive(trip, defaultBay)}
+                        onClick={() =>
+                          void handleQuickArrive(
+                            trip,
+                            UNLOADING_POINTS[0]?.id || 'UP-01',
+                            chosenPumpId,
+                          )
+                        }
                         className="min-h-[32px] px-2.5 py-1 text-xs font-semibold text-white bg-[#071936] hover:bg-[#0e2750] rounded-md inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
                       >
                         <MapPin className="w-3 h-3" />
@@ -1031,25 +1242,28 @@ export function ControlTowerView({
                 );
               })}
 
-              {issueLists.congestedBays.map((bay) => (
+              {issueLists.busyZones.map((zone) => (
                 <div
-                  key={`iss-bay-${bay.id}`}
+                  key={`iss-zone-${zone.id}`}
                   className="p-4 bg-purple-50/50 flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-[#75479c]">
-                      Unloading Queue · {bay.name} ({bay.unloadingNow} mixers on site)
+                      High Unloading Load · {zone.id} ZONE ({zone.unloadingNow} mixers active)
                     </div>
                     <div className="text-xs text-slate-600 mt-0.5">
-                      Coordinate unloading discharge to keep mixer turnaround smooth
+                      Coordinate pump discharge across {zone.pumpRange}
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setStatusFilter('ARRIVED')}
+                    onClick={() => {
+                      setZoneFilter(zone.id);
+                      setStatusFilter('ARRIVED');
+                    }}
                     className="min-h-[32px] px-2.5 py-1 text-xs font-semibold text-[#75479c] bg-white border border-purple-200 rounded-md hover:bg-purple-100/60 shrink-0 cursor-pointer"
                   >
-                    View Queue
+                    Filter Zone
                   </button>
                 </div>
               ))}
@@ -1219,21 +1433,19 @@ export function ControlTowerView({
               ))}
             </select>
 
-            {UNLOADING_POINTS.length > 1 && (
-              <select
-                value={pointFilter}
-                onChange={(e) => setPointFilter(e.target.value)}
-                aria-label="Filter by Unloading Point"
-                className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-[#dce4f0] rounded-md focus:outline-none focus:border-[#0b74b0]"
-              >
-                <option value="ALL">All {UNLOADING_POINTS.length} Unloading Points</option>
-                {UNLOADING_POINTS.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.id} · {u.name}
-                  </option>
-                ))}
-              </select>
-            )}
+            <select
+              value={zoneFilter}
+              onChange={(e) => setZoneFilter(e.target.value)}
+              aria-label="Filter by Unloading Zone"
+              className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-[#dce4f0] rounded-md focus:outline-none focus:border-[#75479c]"
+            >
+              <option value="ALL">All Zones (SOUTH · EAST · NORTH)</option>
+              {UNLOADING_ZONES.map((z) => (
+                <option key={z.id} value={z.id}>
+                  {z.id} Zone ({z.pumpRange})
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 
@@ -1253,7 +1465,7 @@ export function ControlTowerView({
             <p className="text-sm text-slate-500 max-w-md mx-auto">
               {trips.length === 0
                 ? `Dispatch the first transit mixer from any of the ${RMX_PLANTS.length} RMX plants or load a sample shift to inspect live transit timers and corridor flow.`
-                : 'Adjust the status tab, plant selector, or TM registration search above.'}
+                : 'Adjust the status tab, plant selector, zone filter, or TM registration search above.'}
             </p>
             {trips.length === 0 && (
               <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
@@ -1286,7 +1498,7 @@ export function ControlTowerView({
                   <th className="py-3 px-4 text-right whitespace-nowrap">Volume (m³)</th>
                   <th className="py-3 px-4 whitespace-nowrap">Dispatched</th>
                   <th className="py-3 px-4 whitespace-nowrap">Elapsed / SLA Runway</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Unloading Point</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Unloading Pump / Zone</th>
                   <th className="py-3 px-4 whitespace-nowrap">Driver / Mix Note</th>
                   <th className="py-3 px-5 text-right whitespace-nowrap">Actions</th>
                 </tr>
@@ -1418,7 +1630,14 @@ export function ControlTowerView({
                       </td>
 
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        {trip.unloadingPointId ? (
+                        {trip.pumpName ? (
+                          <div>
+                            <div className="font-mono text-xs font-bold text-[#75479c]">
+                              {trip.pumpName} · {trip.zone}
+                            </div>
+                            <div className="text-xs text-slate-500">{trip.unloadingPointName}</div>
+                          </div>
+                        ) : trip.unloadingPointId ? (
                           <div>
                             <div className="font-mono text-xs font-bold text-[#071936]">
                               {trip.unloadingPointId}
@@ -1468,19 +1687,47 @@ export function ControlTowerView({
                       <td className="py-3.5 px-5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
                           {trip.status === 'IN_TRANSIT' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const bayId = getDefaultBayIdForPlant(trip.plantId);
-                                void handleQuickArrive(trip, bayId);
-                              }}
-                              disabled={busyTripId === trip.id}
-                              title={`Acknowledge arrival at unloading bay`}
-                              className="min-h-[32px] px-2.5 py-1 inline-flex items-center gap-1 text-xs font-semibold text-[#0b74b0] bg-[#0b74b0]/10 hover:bg-[#0b74b0]/18 rounded-md transition-colors disabled:opacity-45 cursor-pointer"
-                            >
-                              <MapPin className="w-3 h-3" />
-                              <span>Ack Arrival</span>
-                            </button>
+                            <>
+                              <select
+                                value={rowPumpChoice[trip.id] || UNLOADING_PUMPS[0]?.id || 'PUMP-01'}
+                                onChange={(e) =>
+                                  setRowPumpChoice((prev) => ({
+                                    ...prev,
+                                    [trip.id]: e.target.value,
+                                  }))
+                                }
+                                aria-label={`Select unloading pump for ${trip.tmNumber}`}
+                                className="min-h-[32px] px-1.5 py-1 text-[11px] font-mono font-semibold bg-white border border-[#c6d4e8] rounded-md text-[#071936]"
+                              >
+                                {UNLOADING_ZONES.map((z) => (
+                                  <optgroup key={z.id} label={`${z.id} ZONE`}>
+                                    {getPumpsByZone(z.id).map((pump) => (
+                                      <option key={pump.id} value={pump.id}>
+                                        {pump.name} · {pump.zone}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const selectedPumpId =
+                                    rowPumpChoice[trip.id] || UNLOADING_PUMPS[0]?.id || 'PUMP-01';
+                                  void handleQuickArrive(
+                                    trip,
+                                    UNLOADING_POINTS[0]?.id || 'UP-01',
+                                    selectedPumpId,
+                                  );
+                                }}
+                                disabled={busyTripId === trip.id}
+                                title="Acknowledge arrival at selected pump"
+                                className="min-h-[32px] px-2.5 py-1 inline-flex items-center gap-1 text-xs font-semibold text-[#0b74b0] bg-[#0b74b0]/10 hover:bg-[#0b74b0]/18 rounded-md transition-colors disabled:opacity-45 cursor-pointer"
+                              >
+                                <MapPin className="w-3 h-3" />
+                                <span>Ack Arrival</span>
+                              </button>
+                            </>
                           )}
                           {trip.status === 'ARRIVED' && (
                             <button
@@ -1614,69 +1861,65 @@ export function ControlTowerView({
           <div className="px-5 py-4 border-b border-[#dce4f0] flex items-center justify-between">
             <div>
               <h2 className="text-sm font-bold text-[#071936]">
-                {UNLOADING_POINTS.length === 1
-                  ? UNLOADING_POINTS[0].name
-                  : `${UNLOADING_POINTS.length} Unloading Point Bays`}
+                {UNLOADING_POINTS[0]?.name || 'Unloading point'} · Zone Summary
               </h2>
-              <p className="text-xs text-slate-500">Live occupancy and placed concrete volume</p>
+              <p className="text-xs text-slate-500">
+                Click any zone to filter the ledger ({UNLOADING_PUMPS.length} pumps total)
+              </p>
             </div>
             <span className="font-mono text-xs text-slate-500 tabular-nums">
-              {UNLOADING_POINTS.length === 1 ? UNLOADING_POINTS[0].id : 'UP-01 – UP-05'}
+              SOUTH · EAST · NORTH
             </span>
           </div>
           <div className="divide-y divide-[#eaf0f8]">
-            {pointStats.map((point) => {
-              const targetM3 = UNLOADING_POINTS.length === 1 ? config.targetVolumeM3 : point.targetM3;
-              const pct = Math.min(100, (point.receivedM3 / Math.max(1, targetM3)) * 100);
+            {zoneStats.map((z) => {
+              const pct = Math.min(
+                100,
+                (z.receivedM3 / Math.max(1, metrics.completedM3 || config.targetVolumeM3)) * 100,
+              );
               return (
                 <div
-                  key={point.id}
-                  onClick={() => {
-                    if (UNLOADING_POINTS.length > 1) {
-                      setPointFilter(pointFilter === point.id ? 'ALL' : point.id);
-                    }
-                  }}
-                  className={`px-5 py-4 space-y-2.5 transition-colors ${
-                    UNLOADING_POINTS.length > 1 ? 'cursor-pointer' : ''
-                  } ${
-                    pointFilter === point.id && UNLOADING_POINTS.length > 1
-                      ? 'bg-[#75479c]/10'
-                      : 'hover:bg-[#f7faff]'
+                  key={z.id}
+                  onClick={() => setZoneFilter(zoneFilter === z.id ? 'ALL' : z.id)}
+                  className={`px-5 py-4 space-y-2.5 cursor-pointer transition-colors ${
+                    zoneFilter === z.id ? 'bg-[#75479c]/10' : 'hover:bg-[#f7faff]'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <div className="text-[13.5px] font-semibold text-[#071936]">
-                        <span className="font-mono font-bold">{point.id}</span> · {point.name}
+                        <span className="font-mono font-bold">{z.id} ZONE</span> · {z.pumpRange}
                       </div>
-                      <div className="text-xs text-slate-500 mt-0.5">{point.pumpRef}</div>
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        {z.activePumpCount > 0
+                          ? `${z.activePumpCount} active ${z.activePumpCount === 1 ? 'pump' : 'pumps'} · ${z.unloadingM3.toFixed(1)} m³ unloading`
+                          : `${z.pumpCount} pumps ready`}
+                      </div>
                     </div>
                     <div className="text-right shrink-0">
                       <div className="font-mono text-[13px] font-bold text-[#071936] tabular-nums">
-                        {point.receivedM3.toFixed(1)}{' '}
-                        <span className="text-slate-400 font-normal">
-                          / {targetM3.toLocaleString()} m³
-                        </span>
+                        {z.receivedM3.toFixed(1)}{' '}
+                        <span className="text-slate-400 font-normal">m³ placed</span>
                       </div>
                       <div className="text-xs mt-0.5">
-                        {point.unloadingNow > 0 ? (
+                        {z.unloadingNow > 0 ? (
                           <span className="font-semibold text-[#75479c]">
-                            {point.unloadingNow} unloading
+                            {z.unloadingNow} unloading
                           </span>
                         ) : (
-                          <span className="text-slate-500">Point open</span>
+                          <span className="text-slate-500">Zone open</span>
                         )}
                         <span className="text-slate-300"> · </span>
                         <span className="font-mono text-slate-500 tabular-nums">
-                          {point.completedTrips} done
+                          {z.completedTrips} done
                         </span>
                       </div>
                     </div>
                   </div>
                   <div className="w-full h-1.5 bg-[#eaf0f8] rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-[#0b74b0] rounded-full transition-all duration-300"
-                      style={{ width: `${pct}%` }}
+                      className="h-full bg-[#75479c] rounded-full transition-all duration-300"
+                      style={{ width: `${z.receivedM3 > 0 ? Math.max(6, pct) : 0}%` }}
                     />
                   </div>
                 </div>

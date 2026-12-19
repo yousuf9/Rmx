@@ -435,7 +435,11 @@ export function WallboardOverlay({
                       </div>
                       <div className="text-xs text-blue-200/75 truncate mt-0.5">
                         <span className="font-mono text-sky-300">{t.plantId}</span>
-                        {t.unloadingPointId ? ` → ${t.unloadingPointId}` : ' → En route'}
+                        {t.pumpName
+                          ? ` → ${t.pumpName}${t.zone ? ` (${t.zone})` : ''}`
+                          : t.unloadingPointId
+                            ? ` → ${t.unloadingPointId}`
+                            : ' → En route'}
                       </div>
                     </div>
                     <div className="text-right shrink-0">
