@@ -98,7 +98,7 @@ function createPasswordVerifyHandler(options: {
       }
 
       const body = req.body as { password?: unknown } | undefined;
-      const submitted = typeof body?.password === 'string' ? body.password : '';
+      const submitted = typeof body?.password === 'string' ? body.password.trim() : '';
 
       if (submitted.length === 0 || submitted.length > 128) {
         res.status(400).json({ error: options.emptyPrompt });
@@ -130,6 +130,7 @@ function createPasswordVerifyHandler(options: {
       }
 
       failedAttempts.delete(clientKey);
+      res.setHeader('Cache-Control', 'no-store');
       res.json({ authorized: true });
     } catch {
       res.status(500).json({ error: 'Unable to verify password right now.' });
