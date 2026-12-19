@@ -10,7 +10,6 @@ import {
   runTransaction,
   serverTimestamp,
   Timestamp,
-  where,
   writeBatch,
   type DocumentData,
 } from 'firebase/firestore';
@@ -21,6 +20,8 @@ import {
   getPlantById,
   getPointById,
   getPumpById,
+  MAX_TM_QUANTITY_M3,
+  MIN_TM_QUANTITY_M3,
   normalizeTmId,
   RMX_PLANTS,
   UNLOADING_POINTS,
@@ -127,6 +128,11 @@ function mapTripDoc(id: string, data: DocumentData): TripRecord {
     plantId: String(data.plantId || ''),
     plantName: String(data.plantName || ''),
     quantityM3: Number(data.quantityM3 || 0),
+    batchNumber: typeof data.batchNumber === 'string' ? data.batchNumber : '',
+    temperatureC:
+      typeof data.temperatureC === 'number' && Number.isFinite(data.temperatureC)
+        ? data.temperatureC
+        : null,
     status,
     dispatcherName: String(data.dispatcherName || 'Plant Operator'),
     dispatchedAt,
@@ -347,6 +353,8 @@ export function subscribeLiveState(
 export interface DispatchPayload {
   tmNumber: string;
   quantityM3: number;
+  batchNumber: string;
+  temperatureC: number;
   plantId: string;
   dispatcherName: string;
   driverMobile: string;
@@ -359,6 +367,8 @@ export async function dispatchTransitMixer(
   const tmId = normalizeTmId(payload.tmNumber);
   const tmNumber = formatTmNumber(payload.tmNumber);
   const quantityM3 = Number(payload.quantityM3);
+  const batchNumber = String(payload.batchNumber || '').trim().slice(0, 40);
+  const temperatureC = Number(payload.temperatureC);
   const plant = getPlantById(payload.plantId);
   const dispatcherName =
     String(payload.dispatcherName || 'Plant Operator').trim().slice(0, 80) || 'Plant Operator';
@@ -368,8 +378,14 @@ export async function dispatchTransitMixer(
   if (tmId.length < 2 || tmId.length > 24 || tmNumber.length < 2) {
     throw new Error('Enter a valid TM registration number (2–24 characters).');
   }
-  if (!Number.isFinite(quantityM3) || quantityM3 < 0.1 || quantityM3 > 15) {
-    throw new Error('Quantity must be between 0.1 and 15.0 m³.');
+  if (!Number.isFinite(quantityM3) || quantityM3 < MIN_TM_QUANTITY_M3 || quantityM3 > MAX_TM_QUANTITY_M3) {
+    throw new Error(`Quantity must be between ${MIN_TM_QUANTITY_M3.toFixed(1)} and ${MAX_TM_QUANTITY_M3.toFixed(1)} m³.`);
+  }
+  if (batchNumber.length < 1 || batchNumber.length > 40) {
+    throw new Error('Batch number is mandatory (1–40 characters).');
+  }
+  if (!Number.isFinite(temperatureC) || temperatureC < 5 || temperatureC > 60) {
+    throw new Error('Concrete temperature is mandatory (5.0 – 60.0 °C).');
   }
   if (!plant) {
     throw new Error('Selected RMX plant is invalid.');
@@ -387,6 +403,7 @@ export async function dispatchTransitMixer(
   const mixerRef = doc(db, MIXERS_COLLECTION, tmId);
   const contactRef = doc(db, TRIPS_COLLECTION, tripCode, 'contact', 'driver');
   const cleanQty = Number(quantityM3.toFixed(2));
+  const cleanTemp = Number(temperatureC.toFixed(1));
   const hasDriverContact = driverMobile.length > 0;
   const nowIso = new Date().toISOString();
 
@@ -436,6 +453,8 @@ export async function dispatchTransitMixer(
         plantId: plant.id,
         plantName: plant.name,
         quantityM3: cleanQty,
+        batchNumber,
+        temperatureC: cleanTemp,
         status: 'IN_TRANSIT',
         dispatcherUid: actorUid,
         dispatcherName,
@@ -483,6 +502,8 @@ export async function dispatchTransitMixer(
       plantId: plant.id,
       plantName: plant.name,
       quantityM3: cleanQty,
+      batchNumber,
+      temperatureC: cleanTemp,
       status: 'IN_TRANSIT',
       dispatcherName,
       dispatchedAt: nowIso,
@@ -499,6 +520,173 @@ export async function dispatchTransitMixer(
       updatedAt: nowIso,
     },
   };
+}
+
+export interface UpdateDispatchedTripPayload {
+  tripId: string;
+  tmNumber: string;
+  plantId: string;
+  quantityM3: number;
+  batchNumber: string;
+  temperatureC: number;
+  notes: string;
+}
+
+export async function updateDispatchedTrip(
+  payload: UpdateDispatchedTripPayload,
+): Promise<{ trip: TripRecord }> {
+  const newTmId = normalizeTmId(payload.tmNumber);
+  const newTmNumber = formatTmNumber(payload.tmNumber);
+  const quantityM3 = Number(payload.quantityM3);
+  const batchNumber = String(payload.batchNumber || '').trim().slice(0, 40);
+  const temperatureC = Number(payload.temperatureC);
+  const plant = getPlantById(payload.plantId);
+  const notes = String(payload.notes || '').trim().slice(0, 200);
+
+  if (newTmId.length < 2 || newTmId.length > 24 || newTmNumber.length < 2) {
+    throw new Error('Enter a valid TM registration number (2–24 characters).');
+  }
+  if (!Number.isFinite(quantityM3) || quantityM3 < MIN_TM_QUANTITY_M3 || quantityM3 > MAX_TM_QUANTITY_M3) {
+    throw new Error(`Quantity must be between ${MIN_TM_QUANTITY_M3.toFixed(1)} and ${MAX_TM_QUANTITY_M3.toFixed(1)} m³.`);
+  }
+  if (batchNumber.length < 1 || batchNumber.length > 40) {
+    throw new Error('Batch number is mandatory (1–40 characters).');
+  }
+  if (!Number.isFinite(temperatureC) || temperatureC < 5 || temperatureC > 60) {
+    throw new Error('Concrete temperature is mandatory (5.0 – 60.0 °C).');
+  }
+  if (!plant) {
+    throw new Error('Selected RMX plant is invalid.');
+  }
+
+  const tripRef = doc(db, TRIPS_COLLECTION, payload.tripId);
+  const cleanQty = Number(quantityM3.toFixed(2));
+  const cleanTemp = Number(temperatureC.toFixed(1));
+  const nowIso = new Date().toISOString();
+  let updatedTrip: TripRecord | null = null;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const tripSnap = await tx.get(tripRef);
+      if (!tripSnap.exists()) {
+        throw new Error('Trip not found.');
+      }
+      const tripData = tripSnap.data();
+      if (tripData.status === 'COMPLETED') {
+        throw new Error('Completed trips cannot be edited after unloading closes.');
+      }
+
+      const oldTmId = String(tripData.tmId || '');
+      const oldMixerRef = doc(db, MIXERS_COLLECTION, oldTmId);
+      const newMixerRef = doc(db, MIXERS_COLLECTION, newTmId);
+
+      if (newTmId === oldTmId) {
+        const oldMixerSnap = await tx.get(oldMixerRef);
+        if (oldMixerSnap.exists()) {
+          tx.update(oldMixerRef, {
+            tmNumber: newTmNumber,
+            lastPlantId: plant.id,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(oldMixerRef, {
+            tmId: oldTmId,
+            tmNumber: newTmNumber,
+            status: tripData.status,
+            activeTripId: payload.tripId,
+            lastPlantId: plant.id,
+            lastPointId: String(tripData.unloadingPointId || ''),
+            totalTrips: 0,
+            totalVolumeM3: 0,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } else {
+        const [oldMixerSnap, newMixerSnap] = await Promise.all([
+          tx.get(oldMixerRef),
+          tx.get(newMixerRef),
+        ]);
+
+        if (newMixerSnap.exists()) {
+          const nmData = newMixerSnap.data();
+          if (nmData.status !== 'AVAILABLE') {
+            throw new Error(
+              `${nmData.tmNumber} is currently ${
+                nmData.status === 'IN_TRANSIT' ? 'IN TRANSIT' : 'UNLOADING ON SITE'
+              } (Trip ${nmData.activeTripId}). Choose an available TM.`,
+            );
+          }
+          tx.update(newMixerRef, {
+            tmNumber: newTmNumber,
+            status: tripData.status,
+            activeTripId: payload.tripId,
+            lastPlantId: plant.id,
+            lastPointId: String(tripData.unloadingPointId || nmData.lastPointId || ''),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(newMixerRef, {
+            tmId: newTmId,
+            tmNumber: newTmNumber,
+            status: tripData.status,
+            activeTripId: payload.tripId,
+            lastPlantId: plant.id,
+            lastPointId: String(tripData.unloadingPointId || ''),
+            totalTrips: 0,
+            totalVolumeM3: 0,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        if (oldMixerSnap.exists() && oldMixerSnap.data().activeTripId === payload.tripId) {
+          tx.update(oldMixerRef, {
+            status: 'AVAILABLE',
+            activeTripId: '',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      tx.update(tripRef, {
+        tmId: newTmId,
+        tmNumber: newTmNumber,
+        plantId: plant.id,
+        plantName: plant.name,
+        quantityM3: cleanQty,
+        batchNumber,
+        temperatureC: cleanTemp,
+        notes,
+        updatedAt: serverTimestamp(),
+      });
+
+      updatedTrip = {
+        ...mapTripDoc(tripSnap.id, tripData),
+        tmId: newTmId,
+        tmNumber: newTmNumber,
+        plantId: plant.id,
+        plantName: plant.name,
+        quantityM3: cleanQty,
+        batchNumber,
+        temperatureC: cleanTemp,
+        notes,
+        updatedAt: nowIso,
+      };
+    });
+  } catch (error) {
+    if (isFatalFirestoreError(error)) {
+      handleFirestoreError(error, OperationType.UPDATE, `${TRIPS_COLLECTION}/${payload.tripId}`);
+    }
+    if (isContentionError(error)) {
+      throw new Error('Another operator updated this trip simultaneously. Live status synced — please try again.');
+    }
+    throw error;
+  }
+
+  if (!updatedTrip) {
+    throw new Error('Failed to update dispatched trip.');
+  }
+
+  return { trip: updatedTrip };
 }
 
 export async function acknowledgeArrival(params: {
@@ -726,86 +914,7 @@ export async function completeUnloading(
   return { trip: updatedTrip };
 }
 
-export async function deleteTrip(
-  tripId: string,
-): Promise<{ deletedTripId: string; state?: LiveAppState }> {
-  const tripRef = doc(db, TRIPS_COLLECTION, tripId);
 
-  try {
-    const initialSnap = await getDoc(tripRef);
-    if (!initialSnap.exists()) {
-      return { deletedTripId: tripId };
-    }
-    const tmId = String(initialSnap.data().tmId || '');
-
-    const sameMixerSnap = await getDocs(
-      query(collection(db, TRIPS_COLLECTION), where('tmId', '==', tmId), limit(1000)),
-    );
-    const remainingTrips = sameMixerSnap.docs
-      .filter((d) => d.id !== tripId)
-      .map((d) => mapTripDoc(d.id, d.data()))
-      .sort((a, b) => Date.parse(b.dispatchedAt) - Date.parse(a.dispatchedAt));
-
-    const mixerRef = doc(db, MIXERS_COLLECTION, tmId);
-    const contactRef = doc(db, TRIPS_COLLECTION, tripId, 'contact', 'driver');
-
-    await runTransaction(db, async (tx) => {
-      const tripSnap = await tx.get(tripRef);
-      if (!tripSnap.exists()) return;
-      const tripData = tripSnap.data();
-
-      const mixerSnap = await tx.get(mixerRef);
-      const contactSnap = tripData.hasDriverContact ? await tx.get(contactRef) : null;
-
-      tx.delete(tripRef);
-      if (contactSnap && contactSnap.exists()) {
-        tx.delete(contactRef);
-      }
-
-      if (!mixerSnap.exists()) return;
-
-      if (remainingTrips.length === 0) {
-        tx.delete(mixerRef);
-      } else {
-        const currentMixer = mixerSnap.data();
-        const activeTrip = remainingTrips.find((t) => t.status !== 'COMPLETED') ?? null;
-        const completedTrips = remainingTrips.filter((t) => t.status === 'COMPLETED');
-        const latestTrip = remainingTrips[0];
-        const latestWithPoint = remainingTrips.find((t) => Boolean(t.unloadingPointId));
-
-        const recomputedTrips = Math.min(
-          Number(currentMixer.totalTrips || 0),
-          completedTrips.length,
-        );
-        const rawVolume = Number(
-          completedTrips.reduce((sum, t) => sum + t.quantityM3, 0).toFixed(2),
-        );
-        const recomputedVolume = Math.min(Number(currentMixer.totalVolumeM3 || 0), rawVolume);
-
-        tx.update(mixerRef, {
-          tmNumber: latestTrip.tmNumber,
-          status: activeTrip ? (activeTrip.status as MixerStatus) : 'AVAILABLE',
-          activeTripId: activeTrip ? activeTrip.id : '',
-          lastPlantId: latestTrip.plantId,
-          lastPointId: latestWithPoint ? latestWithPoint.unloadingPointId : '',
-          totalTrips: recomputedTrips,
-          totalVolumeM3: recomputedVolume,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    });
-  } catch (error) {
-    if (isFatalFirestoreError(error)) {
-      handleFirestoreError(error, OperationType.DELETE, `${TRIPS_COLLECTION}/${tripId}`);
-    }
-    if (isContentionError(error)) {
-      throw new Error('Concurrent update detected while deleting. Please tap Delete again.');
-    }
-    throw error;
-  }
-
-  return { deletedTripId: tripId };
-}
 
 export async function fetchDriverContact(tripId: string): Promise<string | null> {
   const path = `${TRIPS_COLLECTION}/${tripId}/contact/driver`;
@@ -899,6 +1008,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         tmNumber: 'AP39WF7188',
         plantIndex: 0,
         qty: 8.0,
+        batchNumber: 'B-101',
+        temperatureC: 28.4,
         status: 'IN_TRANSIT' as TripStatus,
         dispatchedAgoMin: 74,
         driverMobile: '+91 98201 44102',
@@ -909,6 +1020,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         tmNumber: 'TG09U5069',
         plantIndex: 1,
         qty: 7.5,
+        batchNumber: 'B-102',
+        temperatureC: 27.9,
         status: 'IN_TRANSIT' as TripStatus,
         dispatchedAgoMin: 49,
         driverMobile: '+91 98201 55210',
@@ -919,6 +1032,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         tmNumber: 'TG07V4796',
         plantIndex: 5,
         qty: 7.0,
+        batchNumber: 'B-103',
+        temperatureC: 29.1,
         status: 'IN_TRANSIT' as TripStatus,
         dispatchedAgoMin: 23,
         driverMobile: '+91 98201 66789',
@@ -929,6 +1044,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         tmNumber: 'AP39UU6455',
         plantIndex: 10,
         qty: 8.0,
+        batchNumber: 'B-104',
+        temperatureC: 28.0,
         status: 'IN_TRANSIT' as TripStatus,
         dispatchedAgoMin: 11,
         notes: 'M40 Grade · Priority boom slot',
@@ -938,6 +1055,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         tmNumber: 'AP39WQ1601',
         plantIndex: 3,
         qty: 7.5,
+        batchNumber: 'B-105',
+        temperatureC: 28.6,
         status: 'ARRIVED' as TripStatus,
         dispatchedAgoMin: 46,
         arrivedAgoMin: 14,
@@ -950,6 +1069,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         tmNumber: 'AP39UQ8943',
         plantIndex: 7,
         qty: 9.0,
+        batchNumber: 'B-106',
+        temperatureC: 27.4,
         status: 'ARRIVED' as TripStatus,
         dispatchedAgoMin: 38,
         arrivedAgoMin: 7,
@@ -962,6 +1083,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         tmNumber: 'AP39WR3377',
         plantIndex: 8,
         qty: 8.0,
+        batchNumber: 'B-107',
+        temperatureC: 29.3,
         status: 'COMPLETED' as TripStatus,
         dispatchedAgoMin: 115,
         arrivedAgoMin: 78,
@@ -975,6 +1098,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         tmNumber: 'AP39WU3566',
         plantIndex: 11,
         qty: 7.5,
+        batchNumber: 'B-108',
+        temperatureC: 28.2,
         status: 'COMPLETED' as TripStatus,
         dispatchedAgoMin: 95,
         arrivedAgoMin: 61,
@@ -1002,6 +1127,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         plantId: plant.id,
         plantName: plant.name,
         quantityM3: item.qty,
+        batchNumber: item.batchNumber,
+        temperatureC: item.temperatureC,
         status: item.status,
         dispatcherUid: actorUid,
         dispatcherName: 'Shift Dispatcher',

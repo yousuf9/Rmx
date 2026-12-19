@@ -47,7 +47,8 @@ service cloud.firestore {
           'arrivedAt', 'completedAt', 'hasDriverContact', 'notes', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'tripCode', 'tmId', 'tmNumber', 'plantId', 'plantName', 'quantityM3', 'status',
+          'tripCode', 'tmId', 'tmNumber', 'plantId', 'plantName', 'quantityM3',
+          'batchNumber', 'temperatureC', 'status',
           'dispatcherUid', 'dispatcherName', 'dispatchedAt',
           'unloadingPointId', 'unloadingPointName', 'pumpId', 'pumpName', 'zone',
           'receiverUid', 'receiverName',
@@ -59,6 +60,8 @@ service cloud.firestore {
         data.plantId is string && data.plantId.size() >= 5 && data.plantId.size() <= 16 && data.plantId.matches('^RMX-(0[1-9]|1[0-2])$') &&
         data.plantName is string && data.plantName.size() >= 2 && data.plantName.size() <= 64 &&
         data.quantityM3 is number && data.quantityM3 > 0 && data.quantityM3 <= 15 &&
+        (!('batchNumber' in data) || (data.batchNumber is string && data.batchNumber.size() >= 1 && data.batchNumber.size() <= 40)) &&
+        (!('temperatureC' in data) || (data.temperatureC is number && data.temperatureC >= 5 && data.temperatureC <= 60)) &&
         data.status is string && data.status in ['IN_TRANSIT', 'ARRIVED', 'COMPLETED'] &&
         data.dispatcherUid is string && data.dispatcherUid.size() >= 1 && data.dispatcherUid.size() <= 128 && isValidId(data.dispatcherUid) &&
         data.dispatcherName is string && data.dispatcherName.size() >= 1 && data.dispatcherName.size() <= 80 &&
@@ -147,6 +150,10 @@ service cloud.firestore {
         ('pumpId' in incoming()) &&
         ('pumpName' in incoming()) &&
         ('zone' in incoming()) &&
+        ('batchNumber' in incoming()) &&
+        ('temperatureC' in incoming()) &&
+        incoming().quantityM3 >= 4 &&
+        incoming().quantityM3 <= 10 &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
           // Standard Dispatch Action (enforces atomic lock on mixers/{tmId})
@@ -198,11 +205,6 @@ service cloud.firestore {
         isValidTrip(incoming()) &&
         existing().status != 'COMPLETED' &&
         incoming().tripCode == existing().tripCode &&
-        incoming().tmId == existing().tmId &&
-        incoming().tmNumber == existing().tmNumber &&
-        incoming().plantId == existing().plantId &&
-        incoming().plantName == existing().plantName &&
-        incoming().quantityM3 == existing().quantityM3 &&
         incoming().dispatcherUid == existing().dispatcherUid &&
         incoming().dispatcherName == existing().dispatcherName &&
         incoming().dispatchedAt == existing().dispatchedAt &&
@@ -213,6 +215,11 @@ service cloud.firestore {
           (
             existing().status == 'IN_TRANSIT' &&
             incoming().status == 'ARRIVED' &&
+            incoming().tmId == existing().tmId &&
+            incoming().tmNumber == existing().tmNumber &&
+            incoming().plantId == existing().plantId &&
+            incoming().plantName == existing().plantName &&
+            incoming().quantityM3 == existing().quantityM3 &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'unloadingPointId', 'unloadingPointName', 'pumpId', 'pumpName', 'zone',
               'receiverUid', 'receiverName', 'arrivedAt', 'updatedAt'
@@ -235,6 +242,11 @@ service cloud.firestore {
           (
             existing().status == 'ARRIVED' &&
             incoming().status == 'COMPLETED' &&
+            incoming().tmId == existing().tmId &&
+            incoming().tmNumber == existing().tmNumber &&
+            incoming().plantId == existing().plantId &&
+            incoming().plantName == existing().plantName &&
+            incoming().quantityM3 == existing().quantityM3 &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'pumpId', 'pumpName', 'zone', 'completedAt', 'updatedAt'
             ]) &&
@@ -257,6 +269,11 @@ service cloud.firestore {
           (
             existing().status == 'ARRIVED' &&
             incoming().status == 'ARRIVED' &&
+            incoming().tmId == existing().tmId &&
+            incoming().tmNumber == existing().tmNumber &&
+            incoming().plantId == existing().plantId &&
+            incoming().plantName == existing().plantName &&
+            incoming().quantityM3 == existing().quantityM3 &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'pumpId', 'pumpName', 'zone', 'updatedAt'
             ]) &&
@@ -272,6 +289,33 @@ service cloud.firestore {
             incoming().receiverName == existing().receiverName &&
             incoming().arrivedAt == existing().arrivedAt &&
             incoming().completedAt == null
+          ) ||
+          // Action 4: Edit Dispatched Trip Details (while IN_TRANSIT or ARRIVED)
+          (
+            existing().status in ['IN_TRANSIT', 'ARRIVED'] &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'tmId', 'tmNumber', 'plantId', 'plantName', 'quantityM3',
+              'batchNumber', 'temperatureC', 'notes', 'updatedAt'
+            ]) &&
+            ('batchNumber' in incoming()) &&
+            ('temperatureC' in incoming()) &&
+            incoming().quantityM3 >= 4 &&
+            incoming().quantityM3 <= 10 &&
+            (
+              (
+                incoming().tmId == existing().tmId &&
+                getAfter(/databases/$(database)/documents/mixers/$(existing().tmId)).data.activeTripId == tripId &&
+                getAfter(/databases/$(database)/documents/mixers/$(existing().tmId)).data.status == existing().status
+              ) ||
+              (
+                incoming().tmId != existing().tmId &&
+                getAfter(/databases/$(database)/documents/mixers/$(existing().tmId)).data.status == 'AVAILABLE' &&
+                getAfter(/databases/$(database)/documents/mixers/$(existing().tmId)).data.activeTripId == '' &&
+                getAfter(/databases/$(database)/documents/mixers/$(incoming().tmId)).data.status == existing().status &&
+                getAfter(/databases/$(database)/documents/mixers/$(incoming().tmId)).data.activeTripId == tripId
+              )
+            )
           )
         );
 
@@ -360,6 +404,32 @@ service cloud.firestore {
               (existing().status == 'AVAILABLE' && incoming().status == 'AVAILABLE' && incoming().activeTripId == '') ||
               (incoming().status == existing().status && incoming().activeTripId == existing().activeTripId)
             )
+          ) ||
+          // Action 5: Update Active Mixer Metadata During Trip Edit (Same TM)
+          (
+            existing().status in ['IN_TRANSIT', 'ARRIVED'] &&
+            incoming().status == existing().status &&
+            incoming().activeTripId == existing().activeTripId &&
+            existing().activeTripId != '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['tmNumber', 'lastPlantId', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/trips/$(existing().activeTripId)).data.tmId == tmId
+          ) ||
+          // Action 6: Release Old Mixer or Lock Replacement Mixer During Trip Edit (Swapped TM)
+          (
+            existing().status in ['IN_TRANSIT', 'ARRIVED'] &&
+            incoming().status == 'AVAILABLE' &&
+            incoming().activeTripId == '' &&
+            existing().activeTripId != '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeTripId', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/trips/$(existing().activeTripId)).data.tmId != tmId
+          ) ||
+          (
+            existing().status == 'AVAILABLE' &&
+            incoming().status in ['IN_TRANSIT', 'ARRIVED'] &&
+            incoming().activeTripId.size() >= 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['tmNumber', 'status', 'activeTripId', 'lastPlantId', 'lastPointId', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/trips/$(incoming().activeTripId)).data.tmId == tmId &&
+            getAfter(/databases/$(database)/documents/trips/$(incoming().activeTripId)).data.status == incoming().status
           )
         );
 

@@ -28,18 +28,18 @@ export interface UnloadingZoneMeta {
 }
 
 export const RMX_PLANTS: RmxPlant[] = [
-  { id: 'RMX-01', vendorCode: '751153', name: 'LCC READYMIX CONCRETE PVT LTD' },
-  { id: 'RMX-02', vendorCode: '739780', name: 'LEXUS CONCRETE AND CONSTRUCTION LLP' },
-  { id: 'RMX-03', vendorCode: '752848', name: 'VNS READYMIX' },
-  { id: 'RMX-04', vendorCode: '752060', name: 'PEMMASANI INFRA TECH INDIA PVT LTD' },
-  { id: 'RMX-05', vendorCode: '751742', name: 'SRI VENKATA NARASIMHA INDUSTRIES' },
-  { id: 'RMX-06', vendorCode: '916008132', name: 'NUVOCO 1' },
-  { id: 'RMX-07', vendorCode: '916008132', name: 'NUVOCO 2' },
-  { id: 'RMX-08', vendorCode: '916008541', name: 'RMC READYMIX INDIA CONCRETE' },
-  { id: 'RMX-09', vendorCode: '286701', name: 'SARVANI INDUSTRIES PVT LTD (Unit 1)' },
-  { id: 'RMX-10', vendorCode: '286701', name: 'SARVANI INDUSTRIES PVT LTD (Unit 2)' },
-  { id: 'RMX-11', vendorCode: 'NS6W', name: 'ACC- RMX VIJAYAWADA PLANT' },
-  { id: 'RMX-12', vendorCode: '', name: 'VCPL' },
+  { id: 'RMX-01', vendorCode: '', name: 'SARVANI - VADDESWARAM' },
+  { id: 'RMX-02', vendorCode: '', name: 'VNS - VADDESWARAM' },
+  { id: 'RMX-03', vendorCode: '', name: 'NUVOCO - VADDESWARAM' },
+  { id: 'RMX-04', vendorCode: '', name: 'SVN - MALKAPURAM' },
+  { id: 'RMX-05', vendorCode: '', name: 'SARVANI - MANDADAM' },
+  { id: 'RMX-06', vendorCode: '', name: 'LEXUS - MALKAPURAM' },
+  { id: 'RMX-07', vendorCode: '', name: 'VCPL - MANDADAM' },
+  { id: 'RMX-08', vendorCode: '', name: 'PEMMASANI - VELAGAPUDI' },
+  { id: 'RMX-09', vendorCode: '', name: 'ACC RMC - GOLLAPUDI' },
+  { id: 'RMX-10', vendorCode: '', name: 'PRISM - CHINNAKAKANI' },
+  { id: 'RMX-11', vendorCode: '', name: 'NUVOCO - CHINNAKAKANI' },
+  { id: 'RMX-12', vendorCode: '', name: 'LCC - NAMBURU' },
 ];
 
 export const CONFIRMED_TM_NUMBERS: readonly string[] = [
@@ -209,7 +209,9 @@ export const DEFAULT_CAMPAIGN_CONFIG = {
 
 export const ADMIN_BOOTSTRAP_EMAIL = 'yousufceh@gmail.com';
 
-export const PRESET_QUANTITIES = [6, 7, 7.5, 8, 9];
+export const MIN_TM_QUANTITY_M3 = 4;
+export const MAX_TM_QUANTITY_M3 = 10;
+export const PRESET_QUANTITIES = [4, 6, 7, 7.5, 8, 9, 10];
 
 export function getPlantById(plantId: string): RmxPlant | undefined {
   return RMX_PLANTS.find((p) => p.id === plantId);

@@ -21,6 +21,8 @@ export interface TripRecord {
   plantId: string;
   plantName: string;
   quantityM3: number;
+  batchNumber: string;
+  temperatureC: number | null;
   status: TripStatus;
   dispatcherName: string;
   dispatchedAt: string;

@@ -1,15 +1,28 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertCircle, Check, CheckCircle2, Copy, Factory, Minus, Plus, Send, Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Factory,
+  Minus,
+  Pencil,
+  Plus,
+  Send,
+  X,
+} from 'lucide-react';
 import {
   CONFIRMED_TM_NUMBERS,
   formatShortTime,
   getPlantById,
+  MAX_TM_QUANTITY_M3,
+  MIN_TM_QUANTITY_M3,
   normalizeTmId,
   PRESET_QUANTITIES,
   RMX_PLANTS,
 } from '../constants/stations';
-import { deleteTrip, dispatchTransitMixer } from '../lib/api';
+import { dispatchTransitMixer, updateDispatchedTrip } from '../lib/api';
 import type { MixerRecord, TripRecord } from '../types/domain';
 
 interface DispatcherViewProps {
@@ -33,14 +46,26 @@ export function DispatcherView({
 }: DispatcherViewProps) {
   const [tmNumber, setTmNumber] = useState('');
   const [quantity, setQuantity] = useState('7.5');
+  const [batchNumber, setBatchNumber] = useState('');
+  const [temperatureC, setTemperatureC] = useState('');
   const [driverMobile, setDriverMobile] = useState('');
   const [notes, setNotes] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
-  const [deletingTripId, setDeletingTripId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastReceipt, setLastReceipt] = useState<TripRecord | null>(null);
+  const [editSuccessMsg, setEditSuccessMsg] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+
+  const [editingTrip, setEditingTrip] = useState<TripRecord | null>(null);
+  const [editTmNumber, setEditTmNumber] = useState('');
+  const [editPlantId, setEditPlantId] = useState('');
+  const [editQuantity, setEditQuantity] = useState('7.5');
+  const [editBatchNumber, setEditBatchNumber] = useState('');
+  const [editTemperatureC, setEditTemperatureC] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   const [tmSeriesFilter, setTmSeriesFilter] = useState<'ALL' | 'AP39' | 'AP07' | 'TG' | 'TS08' | 'KA01'>('ALL');
 
@@ -113,9 +138,21 @@ export function DispatcherView({
   }, [trips, activePlant.id]);
 
   const stepQuantity = (delta: number) => {
-    const current = Number(quantity) || 0;
-    const next = Math.min(15, Math.max(0.5, Number((current + delta).toFixed(1))));
+    const current = Number(quantity) || MIN_TM_QUANTITY_M3;
+    const next = Math.min(
+      MAX_TM_QUANTITY_M3,
+      Math.max(MIN_TM_QUANTITY_M3, Number((current + delta).toFixed(1))),
+    );
     setQuantity(String(next));
+  };
+
+  const stepEditQuantity = (delta: number) => {
+    const current = Number(editQuantity) || MIN_TM_QUANTITY_M3;
+    const next = Math.min(
+      MAX_TM_QUANTITY_M3,
+      Math.max(MIN_TM_QUANTITY_M3, Number((current + delta).toFixed(1))),
+    );
+    setEditQuantity(String(next));
   };
 
   const handleCopyTripCode = async (code: string) => {
@@ -138,17 +175,43 @@ export function DispatcherView({
     }
 
     const parsedQty = Number(quantity);
-    if (!Number.isFinite(parsedQty) || parsedQty < 0.1 || parsedQty > 15) {
-      setError('Enter a concrete volume between 0.1 and 15.0 m³.');
+    if (
+      !Number.isFinite(parsedQty) ||
+      parsedQty < MIN_TM_QUANTITY_M3 ||
+      parsedQty > MAX_TM_QUANTITY_M3
+    ) {
+      setError(
+        `Enter a concrete volume between ${MIN_TM_QUANTITY_M3.toFixed(1)} and ${MAX_TM_QUANTITY_M3.toFixed(1)} m³.`,
+      );
+      return;
+    }
+
+    const cleanBatch = batchNumber.trim();
+    if (!cleanBatch) {
+      setError('Batch number is mandatory.');
+      return;
+    }
+
+    const parsedTemp = Number(temperatureC);
+    if (
+      temperatureC.trim() === '' ||
+      !Number.isFinite(parsedTemp) ||
+      parsedTemp < 5 ||
+      parsedTemp > 60
+    ) {
+      setError('Concrete temperature (°C) is mandatory (5.0 – 60.0 °C).');
       return;
     }
 
     setSubmitting(true);
     setError(null);
+    setEditSuccessMsg(null);
     try {
       const result = await dispatchTransitMixer({
         tmNumber,
         quantityM3: parsedQty,
+        batchNumber: cleanBatch,
+        temperatureC: parsedTemp,
         plantId: activePlant.id,
         dispatcherName: operatorName || `${activePlant.id} Operator`,
         driverMobile,
@@ -156,6 +219,8 @@ export function DispatcherView({
       });
       setLastReceipt(result.trip);
       setTmNumber('');
+      setBatchNumber('');
+      setTemperatureC('');
       setDriverMobile('');
       setNotes('');
     } catch (err) {
@@ -166,19 +231,86 @@ export function DispatcherView({
     }
   };
 
-  const handleDeleteTrip = async (trip: TripRecord) => {
-    setDeletingTripId(trip.id);
-    setError(null);
+  const openEditTripModal = (trip: TripRecord) => {
+    setEditingTrip(trip);
+    setEditTmNumber(trip.tmNumber);
+    setEditPlantId(trip.plantId);
+    setEditQuantity(String(Math.min(MAX_TM_QUANTITY_M3, Math.max(MIN_TM_QUANTITY_M3, trip.quantityM3))));
+    setEditBatchNumber(trip.batchNumber || '');
+    setEditTemperatureC(trip.temperatureC !== null ? String(trip.temperatureC) : '');
+    setEditNotes(trip.notes || '');
+    setEditError(null);
+  };
+
+  const closeEditTripModal = () => {
+    if (savingEdit) return;
+    setEditingTrip(null);
+    setEditError(null);
+  };
+
+  const handleSaveTripEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTrip) return;
+
+    const cleanEditTmId = normalizeTmId(editTmNumber);
+    if (cleanEditTmId.length < 2) {
+      setEditError('Enter a valid TM registration number.');
+      return;
+    }
+
+    const parsedQty = Number(editQuantity);
+    if (
+      !Number.isFinite(parsedQty) ||
+      parsedQty < MIN_TM_QUANTITY_M3 ||
+      parsedQty > MAX_TM_QUANTITY_M3
+    ) {
+      setEditError(
+        `Concrete volume must be between ${MIN_TM_QUANTITY_M3.toFixed(1)} and ${MAX_TM_QUANTITY_M3.toFixed(1)} m³.`,
+      );
+      return;
+    }
+
+    const cleanBatch = editBatchNumber.trim();
+    if (!cleanBatch) {
+      setEditError('Batch number is mandatory.');
+      return;
+    }
+
+    const parsedTemp = Number(editTemperatureC);
+    if (
+      editTemperatureC.trim() === '' ||
+      !Number.isFinite(parsedTemp) ||
+      parsedTemp < 5 ||
+      parsedTemp > 60
+    ) {
+      setEditError('Concrete temperature (°C) is mandatory (5.0 – 60.0 °C).');
+      return;
+    }
+
+    setSavingEdit(true);
+    setEditError(null);
     try {
-      await deleteTrip(trip.id);
-      if (lastReceipt?.id === trip.id) {
-        setLastReceipt(null);
+      const result = await updateDispatchedTrip({
+        tripId: editingTrip.id,
+        tmNumber: editTmNumber,
+        plantId: editPlantId,
+        quantityM3: parsedQty,
+        batchNumber: cleanBatch,
+        temperatureC: parsedTemp,
+        notes: editNotes,
+      });
+      if (lastReceipt?.id === result.trip.id) {
+        setLastReceipt(result.trip);
       }
+      setEditSuccessMsg(
+        `Updated Trip ${result.trip.tripCode} (${result.trip.tmNumber} · ${result.trip.quantityM3.toFixed(1)} m³ · Batch ${result.trip.batchNumber} · ${result.trip.temperatureC?.toFixed(1)} °C).`,
+      );
+      setEditingTrip(null);
     } catch (err) {
       const e2 = err as Error;
-      setError(e2.message || 'Unable to delete trip entry.');
+      setEditError(e2.message || 'Unable to save trip updates.');
     } finally {
-      setDeletingTripId(null);
+      setSavingEdit(false);
     }
   };
 
@@ -215,11 +347,7 @@ export function DispatcherView({
                 {activePlant.name}
               </h1>
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-blue-200/85">
-                <span className="font-mono">
-                  {activePlant.vendorCode
-                    ? `Vendor Code: ${activePlant.vendorCode}`
-                    : 'Confirmed Trading Plant'}
-                </span>
+                <span className="font-mono">Confirmed Trading Plant</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono text-white font-semibold tabular-nums">
                   {plantStats.volume.toFixed(1)} m³ dispatched ({plantStats.inTransit} in transit)
@@ -242,10 +370,9 @@ export function DispatcherView({
                     onChange={(e) => onSelectPlant(e.target.value)}
                     className="min-h-[40px] max-w-[280px] px-3 py-1.5 text-xs font-medium bg-[#0b2349]/90 border border-white/20 rounded-md text-white focus:outline-none focus:border-sky-300"
                   >
-                    {RMX_PLANTS.map((p) => (
+                    {RMX_PLANTS.map((p, idx) => (
                       <option key={p.id} value={p.id}>
-                        {p.id} · {p.name}
-                        {p.vendorCode ? ` (${p.vendorCode})` : ''}
+                        {idx + 1}. {p.name} ({p.id})
                       </option>
                     ))}
                   </select>
@@ -273,6 +400,27 @@ export function DispatcherView({
           </div>
         </section>
 
+        {/* Animated Edit Confirmation Toast */}
+        <AnimatePresence>
+          {editSuccessMsg && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              className="px-4 py-3 bg-sky-50 border border-sky-200 rounded-lg flex items-center justify-between gap-3 text-xs font-medium text-[#071936]"
+            >
+              <span>{editSuccessMsg}</span>
+              <button
+                type="button"
+                onClick={() => setEditSuccessMsg(null)}
+                className="font-semibold text-[#0b74b0] hover:text-[#071936] cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Animated Digital Weighbridge Dispatch Ticket */}
         <AnimatePresence>
           {lastReceipt && (
@@ -284,7 +432,7 @@ export function DispatcherView({
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
               className="bg-white border border-emerald-300 rounded-lg overflow-hidden shadow-xs"
             >
-              <div className="px-5 py-3.5 bg-emerald-50/85 border-b border-dashed border-emerald-300 flex items-center justify-between gap-3">
+              <div className="px-5 py-3.5 bg-emerald-50/85 border-b border-dashed border-emerald-300 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
                   <span className="text-sm font-bold text-emerald-950">
@@ -292,6 +440,16 @@ export function DispatcherView({
                   </span>
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
+                  {lastReceipt.status !== 'COMPLETED' && (
+                    <button
+                      type="button"
+                      onClick={() => openEditTripModal(lastReceipt)}
+                      className="text-xs font-semibold text-[#0b74b0] hover:text-[#071936] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit Trip</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void handleCopyTripCode(lastReceipt.tripCode)}
@@ -314,7 +472,7 @@ export function DispatcherView({
                 </div>
               </div>
 
-              <div className="p-5 grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div className="p-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
                 <div>
                   <div className="text-[11px] font-medium text-slate-500">Trip ID</div>
                   <div className="font-mono text-sm font-bold text-[#071936] tabular-nums mt-0.5">
@@ -334,7 +492,21 @@ export function DispatcherView({
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] font-medium text-slate-500">Dispatch Timestamp</div>
+                  <div className="text-[11px] font-medium text-slate-500">Batch No</div>
+                  <div className="font-mono text-sm font-bold text-[#071936] mt-0.5">
+                    {lastReceipt.batchNumber || '—'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-medium text-slate-500">Temp</div>
+                  <div className="font-mono text-sm font-bold text-[#071936] tabular-nums mt-0.5">
+                    {lastReceipt.temperatureC !== null
+                      ? `${lastReceipt.temperatureC.toFixed(1)} °C`
+                      : '—'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-medium text-slate-500">Dispatched</div>
                   <div className="font-mono text-sm font-bold text-[#071936] tabular-nums mt-0.5">
                     {formatShortTime(new Date(lastReceipt.dispatchedAt))}
                   </div>
@@ -351,7 +523,7 @@ export function DispatcherView({
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label htmlFor="tm-number" className="text-sm font-bold text-[#071936]">
-                  TM Registration Number
+                  TM Registration Number *
                 </label>
                 {matchingMixer && matchingMixer.status === 'AVAILABLE' ? (
                   <span className="text-xs font-semibold text-emerald-700">
@@ -505,18 +677,18 @@ export function DispatcherView({
               </div>
             </div>
 
-            {/* Drum Load Volume Presets + Stepper */}
+            {/* Drum Load Volume Presets + Stepper (4.0 - 10.0 m3) */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <label htmlFor="quantity-m3" className="text-sm font-bold text-[#071936]">
-                  Concrete Volume (m³)
+                  Concrete Volume (m³) *
                 </label>
                 <span className="font-mono text-xs text-slate-500 tabular-nums">
-                  Drum range 0.5 – 15.0 m³
+                  Drum range 04 – 10 m³
                 </span>
               </div>
 
-              <div className="grid grid-cols-5 gap-2">
+              <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
                 {PRESET_QUANTITIES.map((preset) => {
                   const active = Number(quantity) === preset;
                   return (
@@ -524,7 +696,7 @@ export function DispatcherView({
                       key={preset}
                       type="button"
                       onClick={() => setQuantity(String(preset))}
-                      className={`min-h-[46px] font-mono text-sm font-bold rounded-md border transition-colors duration-150 cursor-pointer tabular-nums ${
+                      className={`min-h-[44px] font-mono text-sm font-bold rounded-md border transition-colors duration-150 cursor-pointer tabular-nums ${
                         active
                           ? 'bg-[#071936] text-white border-[#071936]'
                           : 'bg-white text-[#071936] border-[#c6d4e8] hover:border-[#0b74b0]'
@@ -550,8 +722,8 @@ export function DispatcherView({
                     id="quantity-m3"
                     type="number"
                     step="any"
-                    min="0.1"
-                    max="15"
+                    min={MIN_TM_QUANTITY_M3}
+                    max={MAX_TM_QUANTITY_M3}
                     required
                     value={quantity}
                     onChange={(e) => setQuantity(e.target.value)}
@@ -569,6 +741,54 @@ export function DispatcherView({
                 >
                   <Plus className="w-4 h-4" />
                 </button>
+              </div>
+            </div>
+
+            {/* Mandatory Batch Number & Concrete Temperature */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label htmlFor="batch-number" className="block text-xs font-bold text-[#071936]">
+                  Batch No <span className="text-[#bd3861]">* (Mandatory)</span>
+                </label>
+                <input
+                  id="batch-number"
+                  type="text"
+                  required
+                  placeholder="e.g. B-1042"
+                  value={batchNumber}
+                  onChange={(e) => {
+                    setBatchNumber(e.target.value.toUpperCase());
+                    setError(null);
+                  }}
+                  maxLength={40}
+                  className="w-full min-h-[48px] px-3.5 py-2.5 font-mono text-sm font-semibold bg-[#f7f9fc] border border-[#c6d4e8] rounded-md text-[#071936] placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#0b74b0] uppercase"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="temperature-c" className="block text-xs font-bold text-[#071936]">
+                  Concrete Temperature (°C) <span className="text-[#bd3861]">* (Mandatory)</span>
+                </label>
+                <div className="relative">
+                  <input
+                    id="temperature-c"
+                    type="number"
+                    step="0.1"
+                    min={5}
+                    max={60}
+                    required
+                    placeholder="e.g. 28.5"
+                    value={temperatureC}
+                    onChange={(e) => {
+                      setTemperatureC(e.target.value);
+                      setError(null);
+                    }}
+                    className="w-full min-h-[48px] px-3.5 pr-11 py-2.5 font-mono text-sm font-semibold bg-[#f7f9fc] border border-[#c6d4e8] rounded-md text-[#071936] placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#0b74b0] tabular-nums"
+                  />
+                  <span className="font-mono text-xs font-semibold text-slate-500 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                    °C
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -624,14 +844,16 @@ export function DispatcherView({
         </section>
       </div>
 
-      {/* Right Column: Plant Dispatch Log */}
+      {/* Right Column: Plant Dispatch Log (with Edit option, zero Delete buttons) */}
       <aside className="lg:col-span-5 bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
         <div className="px-5 py-4 border-b border-[#dce4f0] flex items-center justify-between">
           <div>
             <h2 className="text-sm font-bold text-[#071936]">
               Plant Dispatch Log · <span className="font-mono text-[#0b74b0]">{activePlant.id}</span>
             </h2>
-            <p className="text-xs text-slate-500">Live status of recent loads from this plant</p>
+            <p className="text-xs text-slate-500">
+              Live status of recent loads · Edit active dispatches below
+            </p>
           </div>
           <span className="font-mono text-xs text-slate-500 tabular-nums">
             {plantTrips.length} loads
@@ -644,8 +866,7 @@ export function DispatcherView({
               No loads dispatched from {activePlant.id}
             </div>
             <p className="text-xs text-slate-500">
-              Enter a TM registration plate and tap <strong>DISPATCH TM</strong> to log the first
-              trip.
+              Enter TM plate, Batch No, and Temperature, then tap <strong>DISPATCH TM</strong>.
             </p>
           </div>
         ) : (
@@ -656,7 +877,7 @@ export function DispatcherView({
                 className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[#f7faff] transition-colors"
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-sm font-bold text-[#071936]">
                       {trip.tmNumber}
                     </span>
@@ -666,6 +887,26 @@ export function DispatcherView({
                     <span className="font-mono text-xs font-semibold text-slate-700 tabular-nums">
                       {trip.quantityM3.toFixed(1)} m³
                     </span>
+                    {trip.batchNumber && (
+                      <>
+                        <span className="text-slate-300" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="font-mono text-[11px] font-semibold text-[#071936]">
+                          Batch {trip.batchNumber}
+                        </span>
+                      </>
+                    )}
+                    {trip.temperatureC !== null && (
+                      <>
+                        <span className="text-slate-300" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="font-mono text-[11px] font-semibold text-amber-800 tabular-nums">
+                          {trip.temperatureC.toFixed(1)}°C
+                        </span>
+                      </>
+                    )}
                   </div>
                   <div className="text-xs text-slate-500 mt-0.5 truncate">
                     <span className="font-mono">{trip.tripCode}</span> ·{' '}
@@ -689,7 +930,9 @@ export function DispatcherView({
                       {trip.status === 'IN_TRANSIT'
                         ? 'In Transit'
                         : trip.status === 'ARRIVED'
-                          ? `At ${trip.unloadingPointId}`
+                          ? trip.pumpName
+                            ? `${trip.pumpName} (${trip.zone})`
+                            : `At ${trip.unloadingPointId}`
                           : 'Completed'}
                     </div>
                     {trip.unloadingPointName && (
@@ -698,22 +941,248 @@ export function DispatcherView({
                       </div>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteTrip(trip)}
-                    disabled={deletingTripId === trip.id}
-                    title={`Delete ${trip.tmNumber} (${trip.tripCode})`}
-                    aria-label={`Delete entry ${trip.tmNumber} (${trip.tripCode})`}
-                    className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-md text-slate-400 hover:text-[#bd3861] hover:bg-rose-50 transition-colors disabled:opacity-45 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+
+                  {trip.status !== 'COMPLETED' && (
+                    <button
+                      type="button"
+                      onClick={() => openEditTripModal(trip)}
+                      title={`Edit ${trip.tmNumber} (${trip.tripCode})`}
+                      aria-label={`Edit entry ${trip.tmNumber} (${trip.tripCode})`}
+                      className="min-h-[34px] px-2.5 py-1 inline-flex items-center gap-1 text-xs font-semibold text-[#0b74b0] bg-[#0b74b0]/10 hover:bg-[#0b74b0]/18 rounded-md transition-colors cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>Edit</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
           </div>
         )}
       </aside>
+
+      {/* Edit Dispatched Trip Modal */}
+      <AnimatePresence>
+        {editingTrip && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-50 bg-[#071936]/70 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="bg-white border border-[#dce4f0] rounded-lg max-w-lg w-full overflow-hidden shadow-xl max-h-[92vh] flex flex-col"
+            >
+              <div className="h-[3px] w-full bg-adani-spectrum shrink-0" aria-hidden="true" />
+              <div className="px-6 py-4 border-b border-[#dce4f0] flex items-center justify-between gap-3 shrink-0">
+                <div>
+                  <h3 className="text-base font-bold text-[#071936]">
+                    Edit Dispatched TM ·{' '}
+                    <span className="font-mono text-[#0b74b0]">{editingTrip.tripCode}</span>
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Update TM registration, RMX plant, load volume (04–10 m³), Batch No, or Temp
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeEditTripModal}
+                  disabled={savingEdit}
+                  className="w-8 h-8 rounded-md text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                  aria-label="Close edit modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveTripEdit} className="p-6 space-y-4 overflow-y-auto">
+                <div className="space-y-1.5">
+                  <label htmlFor="edit-plant" className="block text-xs font-bold text-[#071936]">
+                    RMX Plant
+                  </label>
+                  <select
+                    id="edit-plant"
+                    value={editPlantId}
+                    onChange={(e) => setEditPlantId(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-2 text-xs font-semibold bg-[#f7f9fc] border border-[#c6d4e8] rounded-md text-[#071936] focus:outline-none focus:bg-white focus:border-[#0b74b0]"
+                  >
+                    {RMX_PLANTS.map((p, idx) => (
+                      <option key={p.id} value={p.id}>
+                        {idx + 1}. {p.name} ({p.id})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="edit-tm-number" className="block text-xs font-bold text-[#071936]">
+                    TM Registration Number *
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      id="edit-tm-number"
+                      type="text"
+                      required
+                      maxLength={24}
+                      value={editTmNumber}
+                      onChange={(e) => {
+                        setEditTmNumber(e.target.value.toUpperCase());
+                        setEditError(null);
+                      }}
+                      className="min-h-[42px] px-3 py-2 font-mono text-sm font-bold bg-[#f7f9fc] border border-[#c6d4e8] rounded-md text-[#071936] focus:outline-none focus:bg-white focus:border-[#0b74b0] uppercase"
+                    />
+                    <select
+                      aria-label="Pick available TM number"
+                      value={
+                        CONFIRMED_TM_NUMBERS.includes(editTmNumber.trim().toUpperCase())
+                          ? editTmNumber.trim().toUpperCase()
+                          : ''
+                      }
+                      onChange={(e) => {
+                        if (e.target.value) setEditTmNumber(e.target.value);
+                      }}
+                      className="min-h-[42px] px-3 py-2 font-mono text-xs font-semibold bg-white border border-[#c6d4e8] rounded-md text-[#071936] focus:outline-none focus:border-[#0b74b0]"
+                    >
+                      <option value="">Pick confirmed TM...</option>
+                      {confirmedFleetItems.map((item) => {
+                        const isSelf = item.tmId === editingTrip.tmId;
+                        const disabled = item.status !== 'AVAILABLE' && !isSelf;
+                        return (
+                          <option key={item.tmId} value={item.tmNumber} disabled={disabled}>
+                            {item.tmNumber}
+                            {isSelf
+                              ? ' (Current)'
+                              : item.status !== 'AVAILABLE'
+                                ? ` — ${item.status === 'IN_TRANSIT' ? 'In Transit' : 'Unloading'}`
+                                : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="edit-quantity" className="text-xs font-bold text-[#071936]">
+                      Concrete Volume (m³) *
+                    </label>
+                    <span className="font-mono text-[11px] text-slate-500">Range 04 – 10 m³</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => stepEditQuantity(-0.5)}
+                      aria-label="Decrease edit volume by 0.5 m3"
+                      className="min-h-[42px] min-w-[42px] bg-[#f3f6fb] border border-[#c6d4e8] rounded-md flex items-center justify-center text-[#071936] cursor-pointer"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </button>
+                    <input
+                      id="edit-quantity"
+                      type="number"
+                      step="any"
+                      min={MIN_TM_QUANTITY_M3}
+                      max={MAX_TM_QUANTITY_M3}
+                      required
+                      value={editQuantity}
+                      onChange={(e) => setEditQuantity(e.target.value)}
+                      className="flex-1 min-h-[42px] px-3 py-2 font-mono text-base font-bold text-center bg-[#f7f9fc] border border-[#c6d4e8] rounded-md text-[#071936] focus:outline-none focus:bg-white focus:border-[#0b74b0] tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => stepEditQuantity(0.5)}
+                      aria-label="Increase edit volume by 0.5 m3"
+                      className="min-h-[42px] min-w-[42px] bg-[#f3f6fb] border border-[#c6d4e8] rounded-md flex items-center justify-center text-[#071936] cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label htmlFor="edit-batch" className="block text-xs font-bold text-[#071936]">
+                      Batch No *
+                    </label>
+                    <input
+                      id="edit-batch"
+                      type="text"
+                      required
+                      maxLength={40}
+                      value={editBatchNumber}
+                      onChange={(e) => setEditBatchNumber(e.target.value.toUpperCase())}
+                      placeholder="e.g. B-1042"
+                      className="w-full min-h-[42px] px-3 py-2 font-mono text-sm font-semibold bg-[#f7f9fc] border border-[#c6d4e8] rounded-md text-[#071936] focus:outline-none focus:bg-white focus:border-[#0b74b0] uppercase"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="edit-temp" className="block text-xs font-bold text-[#071936]">
+                      Concrete Temp (°C) *
+                    </label>
+                    <input
+                      id="edit-temp"
+                      type="number"
+                      step="0.1"
+                      min={5}
+                      max={60}
+                      required
+                      value={editTemperatureC}
+                      onChange={(e) => setEditTemperatureC(e.target.value)}
+                      placeholder="e.g. 28.5"
+                      className="w-full min-h-[42px] px-3 py-2 font-mono text-sm font-semibold bg-[#f7f9fc] border border-[#c6d4e8] rounded-md text-[#071936] focus:outline-none focus:bg-white focus:border-[#0b74b0] tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="edit-notes" className="block text-xs font-bold text-[#071936]">
+                    Mix Grade / Slump <span className="font-normal text-slate-500">(Optional)</span>
+                  </label>
+                  <input
+                    id="edit-notes"
+                    type="text"
+                    maxLength={200}
+                    value={editNotes}
+                    onChange={(e) => setEditNotes(e.target.value)}
+                    placeholder="M40 · Slump 140mm"
+                    className="w-full min-h-[42px] px-3 py-2 text-sm bg-[#f7f9fc] border border-[#c6d4e8] rounded-md focus:outline-none focus:bg-white focus:border-[#0b74b0]"
+                  />
+                </div>
+
+                {editError && (
+                  <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-md text-xs text-[#bd3861]">
+                    {editError}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={closeEditTripModal}
+                    disabled={savingEdit}
+                    className="min-h-[40px] px-4 py-2 text-sm font-medium text-slate-600 hover:text-[#071936] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingEdit}
+                    className="min-h-[40px] px-5 py-2 text-sm font-semibold text-white bg-[#071936] hover:bg-[#0e2750] rounded-md disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingEdit ? 'Saving Changes...' : 'Save Changes'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

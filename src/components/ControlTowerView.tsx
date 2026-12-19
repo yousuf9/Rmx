@@ -14,7 +14,6 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
-  Trash2,
   Truck,
   X,
 } from 'lucide-react';
@@ -31,7 +30,6 @@ import {
 import {
   acknowledgeArrival,
   completeUnloading,
-  deleteTrip,
   fetchDriverContact,
   resetShiftData,
   seedDemoShift,
@@ -83,7 +81,6 @@ export function ControlTowerView({
   const [clearPassword, setClearPassword] = useState('');
   const [showClearPassword, setShowClearPassword] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
-  const [deletingTripId, setDeletingTripId] = useState<string | null>(null);
   const [busyTripId, setBusyTripId] = useState<string | null>(null);
   const [issuePumpChoice, setIssuePumpChoice] = useState<Record<string, string>>({});
   const [rowPumpChoice, setRowPumpChoice] = useState<Record<string, string>>({});
@@ -222,7 +219,7 @@ export function ControlTowerView({
         if (plantFilter !== 'ALL' && t.plantId !== plantFilter) return false;
         if (zoneFilter !== 'ALL' && t.zone !== zoneFilter) return false;
         if (q) {
-          const hay = `${t.tmNumber} ${t.tripCode} ${t.plantId} ${t.plantName} ${t.pumpName} ${t.zone} ${t.unloadingPointId} ${t.unloadingPointName}`.toLowerCase();
+          const hay = `${t.tmNumber} ${t.tripCode} ${t.batchNumber} ${t.plantId} ${t.plantName} ${t.pumpName} ${t.zone} ${t.unloadingPointId} ${t.unloadingPointName}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -383,13 +380,19 @@ export function ControlTowerView({
     for (const trip of trips) {
       const dispMs = parseIsoMs(trip.dispatchedAt);
       if (dispMs !== null) {
+        const batchTemp = [
+          trip.batchNumber ? `Batch ${trip.batchNumber}` : '',
+          trip.temperatureC !== null ? `${trip.temperatureC.toFixed(1)}°C` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
         events.push({
           key: `${trip.id}-disp`,
           trip,
           kind: 'DISPATCHED',
           atMs: dispMs,
           headline: `${trip.tmNumber} dispatched from ${trip.plantId}`,
-          detail: `${trip.quantityM3.toFixed(1)} m³ · ${trip.plantName}${trip.notes ? ` · ${trip.notes}` : ''}`,
+          detail: `${trip.quantityM3.toFixed(1)} m³${batchTemp ? ` · ${batchTemp}` : ''} · ${trip.plantName}${trip.notes ? ` · ${trip.notes}` : ''}`,
         });
       }
       const arrMs = parseIsoMs(trip.arrivedAt);
@@ -486,24 +489,6 @@ export function ControlTowerView({
     }
   };
 
-  const handleDeleteTrip = async (trip: TripRecord) => {
-    setDeletingTripId(trip.id);
-    setBusyTripId(trip.id);
-    setBannerError(null);
-    try {
-      const result = await deleteTrip(trip.id);
-      if (result.state) {
-        onSyncState(result.state);
-      }
-    } catch (err) {
-      const e = err as Error;
-      setBannerError(e.message || 'Unable to delete trip entry.');
-    } finally {
-      setDeletingTripId(null);
-      setBusyTripId(null);
-    }
-  };
-
   const handleQuickArrive = async (trip: TripRecord, pointId: string, pumpId: string) => {
     setBusyTripId(trip.id);
     setBannerError(null);
@@ -584,6 +569,8 @@ export function ControlTowerView({
       'Status',
       'RMX Plant',
       'Quantity (m3)',
+      'Batch No',
+      'Temp (C)',
       'Dispatched At',
       'Unloading Point',
       'Pump',
@@ -598,6 +585,8 @@ export function ControlTowerView({
       t.isOverdue ? 'OVERDUE' : t.status,
       `${t.plantId} ${t.plantName}`,
       t.quantityM3.toFixed(2),
+      t.batchNumber || '',
+      t.temperatureC !== null ? t.temperatureC.toFixed(1) : '',
       t.dispatchedAt,
       t.unloadingPointId ? `${t.unloadingPointId} ${t.unloadingPointName}` : '',
       t.pumpName || '',
@@ -946,33 +935,39 @@ export function ControlTowerView({
         onAcknowledgeArrival={handleQuickArrive}
         onCompleteUnloading={handleQuickComplete}
         onUpdateTripPump={handleQuickSwitchPump}
-        onDeleteTrip={handleDeleteTrip}
         onRevealContact={handleRevealContact}
         contactCache={contactCache}
         busyTripId={busyTripId}
       />
 
-      {/* Zone-Wise Unloading Breakdown (SOUTH, EAST, NORTH across 15 Pumps) */}
+      {/* Zone-Wise Unloading & Pending After Acknowledge (SOUTH, EAST, NORTH across 15 Pumps) */}
       <section className="bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
-        <div className="px-5 py-4 border-b border-[#dce4f0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div className="px-5 py-4 border-b border-[#dce4f0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h2 className="text-sm font-bold text-[#071936]">
-              Zone-Wise Unloading Status · SOUTH, EAST &amp; NORTH (15 Pumps)
+              Zone-Wise Pending to Unload (After Acknowledge) &amp; Pump Status
             </h2>
             <p className="text-xs text-slate-500">
-              Live active mixers, active pumps, and placed concrete volume per site zone — click a
-              zone card to filter the ledger
+              Live vehicles acknowledged and waiting to complete unloading per zone (SOUTH · EAST ·
+              NORTH) — click a zone card to filter the ledger
             </p>
           </div>
-          {zoneFilter !== 'ALL' && (
-            <button
-              type="button"
-              onClick={() => setZoneFilter('ALL')}
-              className="text-xs font-semibold text-[#0b74b0] hover:text-[#071936] self-start sm:self-auto cursor-pointer"
-            >
-              Show All Zones
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <span className="px-3 py-1.5 rounded-md bg-purple-50 border border-purple-200 font-mono text-xs font-bold text-[#75479c] tabular-nums">
+              Pending Unload: {metrics.arrivedCount}{' '}
+              {metrics.arrivedCount === 1 ? 'Vehicle' : 'Vehicles'} ({metrics.arrivedM3.toFixed(1)}{' '}
+              m³)
+            </span>
+            {zoneFilter !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => setZoneFilter('ALL')}
+                className="text-xs font-semibold text-[#0b74b0] hover:text-[#071936] cursor-pointer"
+              >
+                Show All Zones
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-[#dce4f0]">
@@ -992,26 +987,63 @@ export function ControlTowerView({
                       <span className="font-mono text-sm font-bold text-[#071936]">
                         {z.id} ZONE
                       </span>
-                      {z.unloadingNow > 0 && (
-                        <span className="font-mono text-[11px] font-bold text-[#75479c]">
-                          · {z.unloadingNow} unloading
-                        </span>
-                      )}
+                      <span className="text-xs text-slate-500 font-mono">
+                        ({z.pumpRange})
+                      </span>
                     </div>
-                    <div className="text-xs text-slate-500 mt-0.5 font-mono">
-                      {z.pumpRange} ({z.pumpCount} pumps)
+                    <div className="text-xs text-slate-500 mt-0.5">
+                      {z.pumpCount} pumps · {z.activePumpCount} active
                     </div>
                   </div>
                   <div className="text-right shrink-0">
                     <div className="font-mono text-base font-bold text-[#071936] tabular-nums">
                       {z.receivedM3.toFixed(1)}{' '}
-                      <span className="text-xs font-normal text-slate-500">m³</span>
+                      <span className="text-xs font-normal text-slate-500">m³ placed</span>
                     </div>
                     <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                      {z.completedTrips} done · {z.unloadingM3.toFixed(1)} m³ live
+                      {z.completedTrips} completed
                     </div>
                   </div>
                 </div>
+
+                {/* Prominent Zone Pending-to-Unload Counter After Acknowledge */}
+                <div
+                  className={`px-3.5 py-2.5 rounded-md border flex items-center justify-between gap-2 ${
+                    z.unloadingNow > 0
+                      ? 'bg-purple-50 border-purple-200'
+                      : 'bg-[#f7f9fc] border-[#eaf0f8]'
+                  }`}
+                >
+                  <div>
+                    <div className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-500">
+                      Pending Unload (Acknowledged)
+                    </div>
+                    <div
+                      className={`font-mono text-lg font-bold tabular-nums leading-tight mt-0.5 ${
+                        z.unloadingNow > 0 ? 'text-[#75479c]' : 'text-slate-600'
+                      }`}
+                    >
+                      {z.unloadingNow} {z.unloadingNow === 1 ? 'Vehicle' : 'Vehicles'}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono text-xs font-semibold tabular-nums text-[#071936]">
+                    {z.unloadingM3.toFixed(1)} m³
+                    <div className="text-[10px] font-normal text-slate-500">waiting to close</div>
+                  </div>
+                </div>
+
+                {z.activeMixers.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {z.activeMixers.map((tm) => (
+                      <span
+                        key={tm.id}
+                        className="px-2 py-0.5 rounded bg-white border border-purple-200 font-mono text-[10.5px] font-bold text-[#75479c]"
+                      >
+                        {tm.tmNumber} · {tm.pumpName || 'Pump'}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 <div className="w-full h-1.5 bg-[#eaf0f8] rounded-full overflow-hidden">
                   <div
@@ -1131,16 +1163,6 @@ export function ControlTowerView({
                           />
                         </div>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteTrip(trip)}
-                        disabled={busyTripId === trip.id}
-                        aria-label={`Delete overdue trip ${trip.tmNumber}`}
-                        className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md text-slate-400 hover:text-[#bd3861] hover:bg-rose-100 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -1356,16 +1378,6 @@ export function ControlTowerView({
                             {ageLabel}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteTrip(ev.trip)}
-                          disabled={deletingTripId === ev.trip.id}
-                          title={`Delete ${ev.trip.tmNumber} (${ev.trip.tripCode})`}
-                          aria-label={`Delete entry ${ev.trip.tmNumber} (${ev.trip.tripCode})`}
-                          className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md text-slate-400 hover:text-[#bd3861] hover:bg-rose-50 transition-colors disabled:opacity-45 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
                       </div>
                     </motion.div>
                   );
@@ -1496,6 +1508,7 @@ export function ControlTowerView({
                   <th className="py-3 px-4 whitespace-nowrap">State</th>
                   <th className="py-3 px-4 whitespace-nowrap">Origin RMX Plant</th>
                   <th className="py-3 px-4 text-right whitespace-nowrap">Volume (m³)</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Batch / Temp</th>
                   <th className="py-3 px-4 whitespace-nowrap">Dispatched</th>
                   <th className="py-3 px-4 whitespace-nowrap">Elapsed / SLA Runway</th>
                   <th className="py-3 px-4 whitespace-nowrap">Unloading Pump / Zone</th>
@@ -1584,6 +1597,21 @@ export function ControlTowerView({
 
                       <td className="py-3.5 px-4 text-right font-mono font-bold text-[#071936] tabular-nums whitespace-nowrap">
                         {trip.quantityM3.toFixed(1)}
+                      </td>
+
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        {trip.batchNumber || trip.temperatureC !== null ? (
+                          <div>
+                            <div className="font-mono text-xs font-bold text-[#071936]">
+                              {trip.batchNumber || '—'}
+                            </div>
+                            <div className="font-mono text-[11px] font-semibold text-amber-800 tabular-nums">
+                              {trip.temperatureC !== null ? `${trip.temperatureC.toFixed(1)} °C` : '—'}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
                       </td>
 
                       <td className="py-3.5 px-4 whitespace-nowrap">
@@ -1741,19 +1769,9 @@ export function ControlTowerView({
                               <span>Complete</span>
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteTrip(trip)}
-                            disabled={deletingTripId === trip.id || busyTripId === trip.id}
-                            title={`Delete ${trip.tmNumber} (${trip.tripCode})`}
-                            aria-label={`Delete entry ${trip.tmNumber} (${trip.tripCode})`}
-                            className="min-h-[32px] min-w-[32px] px-2 py-1 inline-flex items-center justify-center gap-1 text-xs font-medium text-slate-500 hover:text-[#bd3861] hover:bg-rose-50 rounded-md transition-colors disabled:opacity-45 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span className="hidden sm:inline">
-                              {deletingTripId === trip.id ? 'Deleting...' : 'Delete'}
-                            </span>
-                          </button>
+                          {trip.status === 'COMPLETED' && (
+                            <span className="font-mono text-[11px] text-slate-400">Closed</span>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1904,10 +1922,10 @@ export function ControlTowerView({
                       <div className="text-xs mt-0.5">
                         {z.unloadingNow > 0 ? (
                           <span className="font-semibold text-[#75479c]">
-                            {z.unloadingNow} unloading
+                            {z.unloadingNow} pending unload
                           </span>
                         ) : (
-                          <span className="text-slate-500">Zone open</span>
+                          <span className="text-slate-500">0 pending unload</span>
                         )}
                         <span className="text-slate-300"> · </span>
                         <span className="font-mono text-slate-500 tabular-nums">

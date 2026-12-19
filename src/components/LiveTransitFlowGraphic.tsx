@@ -6,7 +6,6 @@ import {
   MapPin,
   Phone,
   RotateCcw,
-  Trash2,
   Truck,
   X,
 } from 'lucide-react';
@@ -47,7 +46,6 @@ interface LiveTransitFlowGraphicProps {
   ) => Promise<void>;
   onCompleteUnloading: (trip: EnrichedControlTrip) => Promise<void>;
   onUpdateTripPump: (trip: EnrichedControlTrip, pumpId: string) => Promise<void>;
-  onDeleteTrip: (trip: EnrichedControlTrip) => Promise<void>;
   onRevealContact: (tripId: string) => Promise<void>;
   contactCache: Record<string, string | null>;
   busyTripId: string | null;
@@ -83,7 +81,6 @@ export function LiveTransitFlowGraphic({
   onAcknowledgeArrival,
   onCompleteUnloading,
   onUpdateTripPump,
-  onDeleteTrip,
   onRevealContact,
   contactCache,
   busyTripId,
@@ -447,13 +444,13 @@ export function LiveTransitFlowGraphic({
                     {plant.id}
                   </text>
                   <text
-                    x={70}
+                    x={66}
                     y={y + 3.5}
                     fill="#9db4d8"
-                    fontSize="9"
+                    fontSize="8.2"
                     fontFamily="DM Sans, sans-serif"
                   >
-                    {plant.name.slice(0, 17)}
+                    {plant.name.slice(0, 22)}
                   </text>
                   {m.transitCount > 0 ? (
                     <text
@@ -558,8 +555,8 @@ export function LiveTransitFlowGraphic({
                       fontFamily="JetBrains Mono, monospace"
                     >
                       {z.unloadingCount > 0
-                        ? `${z.unloadingCount} unloading · ${z.unloadingM3.toFixed(1)} m³`
-                        : '0 unloading · Pumps ready'}
+                        ? `${z.unloadingCount} pending unload · ${z.unloadingM3.toFixed(1)} m³`
+                        : '0 pending unload · Ready'}
                     </text>
 
                     <text
@@ -898,6 +895,22 @@ export function LiveTransitFlowGraphic({
                 <span className="font-mono font-bold text-white tabular-nums">
                   {activeInspectTrip.quantityM3.toFixed(1)} m³
                 </span>
+                {activeInspectTrip.batchNumber && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono text-sky-200">
+                      Batch {activeInspectTrip.batchNumber}
+                    </span>
+                  </>
+                )}
+                {activeInspectTrip.temperatureC !== null && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono text-amber-300 tabular-nums">
+                      {activeInspectTrip.temperatureC.toFixed(1)}°C
+                    </span>
+                  </>
+                )}
                 <span aria-hidden="true">·</span>
                 <span
                   className={`font-mono font-bold inline-flex items-center gap-1 tabular-nums ${
@@ -1019,18 +1032,7 @@ export function LiveTransitFlowGraphic({
                   </>
                 )}
 
-                <button
-                  type="button"
-                  disabled={busyTripId === activeInspectTrip.id}
-                  onClick={async () => {
-                    await onDeleteTrip(activeInspectTrip);
-                    setSelectedTripId(null);
-                  }}
-                  className="min-h-[34px] px-2.5 py-1 text-xs font-semibold text-rose-200 bg-rose-950/60 border border-rose-400/35 hover:bg-rose-900 rounded-md inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Delete</span>
-                </button>
+
 
                 {selectedTripId && (
                   <button

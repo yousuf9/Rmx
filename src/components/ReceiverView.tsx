@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertTriangle, CheckCircle2, MapPin, Search, Trash2, Truck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, MapPin, Search, Truck } from 'lucide-react';
 import {
   formatShortTime,
   getPointById,
@@ -10,7 +10,7 @@ import {
   UNLOADING_POINTS,
   UNLOADING_ZONES,
 } from '../constants/stations';
-import { acknowledgeArrival, completeUnloading, deleteTrip, updateTripPump } from '../lib/api';
+import { acknowledgeArrival, completeUnloading, updateTripPump } from '../lib/api';
 import type { ProjectConfig, TripRecord } from '../types/domain';
 import { LiveElapsedTimer } from './LiveTimers';
 
@@ -37,6 +37,7 @@ export function ReceiverView({
   const [selectedInboundId, setSelectedInboundId] = useState<string | null>(null);
   const [selectedInboundPumpId, setSelectedInboundPumpId] = useState<string>('');
   const [selectedArrivedId, setSelectedArrivedId] = useState<string | null>(null);
+  const [arrivedZoneFilter, setArrivedZoneFilter] = useState<'ALL' | 'SOUTH' | 'EAST' | 'NORTH'>('ALL');
   const [completionPumpChoice, setCompletionPumpChoice] = useState<Record<string, string>>({});
   const [slaTickMs, setSlaTickMs] = useState(() => Date.now());
 
@@ -87,6 +88,22 @@ export function ReceiverView({
     return map;
   }, [arrivedAtPoint]);
 
+  const pendingUnloadByZone = useMemo(() => {
+    return UNLOADING_ZONES.map((z) => {
+      const list = arrivedAtPoint.filter((t) => t.zone === z.id);
+      return {
+        ...z,
+        count: list.length,
+        volumeM3: list.reduce((sum, t) => sum + t.quantityM3, 0),
+      };
+    });
+  }, [arrivedAtPoint]);
+
+  const filteredArrivedAtPoint = useMemo(() => {
+    if (arrivedZoneFilter === 'ALL') return arrivedAtPoint;
+    return arrivedAtPoint.filter((t) => t.zone === arrivedZoneFilter);
+  }, [arrivedAtPoint, arrivedZoneFilter]);
+
   const selectedInboundTrip = useMemo(() => {
     if (!selectedInboundId) {
       return inboundTrips.length === 1 && searchTm.trim() ? inboundTrips[0] : null;
@@ -95,9 +112,13 @@ export function ReceiverView({
   }, [inboundTrips, selectedInboundId, searchTm]);
 
   const selectedArrivedTrip = useMemo(() => {
-    if (!selectedArrivedId) return arrivedAtPoint[0] ?? null;
-    return arrivedAtPoint.find((t) => t.id === selectedArrivedId) ?? arrivedAtPoint[0] ?? null;
-  }, [arrivedAtPoint, selectedArrivedId]);
+    if (!selectedArrivedId) return filteredArrivedAtPoint[0] ?? null;
+    return (
+      filteredArrivedAtPoint.find((t) => t.id === selectedArrivedId) ??
+      filteredArrivedAtPoint[0] ??
+      null
+    );
+  }, [filteredArrivedAtPoint, selectedArrivedId]);
 
   const pointDeliveredM3 = useMemo(() => {
     return completedAtPoint.reduce((sum, t) => sum + t.quantityM3, 0);
@@ -201,28 +222,6 @@ export function ReceiverView({
       setFeedback({
         type: 'error',
         text: e.message || 'Failed to complete unloading.',
-      });
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleDeleteTrip = async (trip: TripRecord) => {
-    setBusyAction(`delete-${trip.id}`);
-    setFeedback(null);
-    try {
-      await deleteTrip(trip.id);
-      if (selectedInboundId === trip.id) setSelectedInboundId(null);
-      if (selectedArrivedId === trip.id) setSelectedArrivedId(null);
-      setFeedback({
-        type: 'success',
-        text: `Deleted entry ${trip.tmNumber} (${trip.tripCode}).`,
-      });
-    } catch (err) {
-      const e = err as Error;
-      setFeedback({
-        type: 'error',
-        text: e.message || 'Failed to delete entry.',
       });
     } finally {
       setBusyAction(null);
@@ -410,10 +409,10 @@ export function ReceiverView({
                     <button
                       type="button"
                       onClick={() => setSelectedInboundId(trip.id)}
-                      className="flex-1 min-w-0 text-left pl-5 pr-2 py-3.5 flex items-center justify-between gap-3 cursor-pointer"
+                      className="flex-1 min-w-0 text-left px-5 py-3.5 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span
                             className={`font-mono text-sm font-bold ${
                               isSelected ? 'text-white' : 'text-[#071936]'
@@ -429,6 +428,30 @@ export function ReceiverView({
                           >
                             {trip.quantityM3.toFixed(1)} m³
                           </span>
+                          {trip.batchNumber && (
+                            <>
+                              <span className={isSelected ? 'text-blue-300/60' : 'text-slate-300'}>·</span>
+                              <span
+                                className={`font-mono text-[11px] font-semibold ${
+                                  isSelected ? 'text-blue-100' : 'text-[#071936]'
+                                }`}
+                              >
+                                Batch {trip.batchNumber}
+                              </span>
+                            </>
+                          )}
+                          {trip.temperatureC !== null && (
+                            <>
+                              <span className={isSelected ? 'text-blue-300/60' : 'text-slate-300'}>·</span>
+                              <span
+                                className={`font-mono text-[11px] font-semibold tabular-nums ${
+                                  isSelected ? 'text-amber-300' : 'text-amber-800'
+                                }`}
+                              >
+                                {trip.temperatureC.toFixed(1)}°C
+                              </span>
+                            </>
+                          )}
                         </div>
                         <div
                           className={`text-xs mt-0.5 truncate ${
@@ -469,23 +492,6 @@ export function ReceiverView({
                         </div>
                       </div>
                     </button>
-
-                    <div className="flex items-center pr-3 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteTrip(trip)}
-                        disabled={busyAction === `delete-${trip.id}`}
-                        title={`Delete ${trip.tmNumber} (${trip.tripCode})`}
-                        aria-label={`Delete entry ${trip.tmNumber} (${trip.tripCode})`}
-                        className={`min-h-[34px] min-w-[34px] flex items-center justify-center rounded-md transition-colors disabled:opacity-45 cursor-pointer ${
-                          isSelected
-                            ? 'text-blue-200/75 hover:text-rose-300 hover:bg-white/10'
-                            : 'text-slate-400 hover:text-[#bd3861] hover:bg-rose-50'
-                        }`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
                   </div>
                 );
               })
@@ -511,7 +517,7 @@ export function ReceiverView({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3.5 text-sm">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 text-sm">
                   <div>
                     <div className="text-[11px] text-slate-500">TM Plate</div>
                     <div className="font-mono font-bold text-[#071936]">
@@ -525,6 +531,15 @@ export function ReceiverView({
                     </div>
                   </div>
                   <div>
+                    <div className="text-[11px] text-slate-500">Batch No / Temp</div>
+                    <div className="font-mono font-bold text-[#071936] tabular-nums">
+                      {selectedInboundTrip.batchNumber || '—'} ·{' '}
+                      {selectedInboundTrip.temperatureC !== null
+                        ? `${selectedInboundTrip.temperatureC.toFixed(1)}°C`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="col-span-2 sm:col-span-2">
                     <div className="text-[11px] text-slate-500">Origin RMX Plant</div>
                     <div className="font-semibold text-[#071936]">
                       {selectedInboundTrip.plantId} · {selectedInboundTrip.plantName}
@@ -628,32 +643,77 @@ export function ReceiverView({
 
         {/* Lane 2: Unloading Bay & Completion Release */}
         <section className="lg:col-span-6 bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
-          <div className="p-5 border-b border-[#dce4f0] flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-[#071936]">02. Unloading Completion</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Confirm or switch the active pump for an arrived mixer at {activePoint.name} and close unloading when complete.
-              </p>
+          <div className="p-5 border-b border-[#dce4f0] space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-[#071936]">02. Unloading Completion</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Acknowledged vehicles pending unload at {activePoint.name} — close once pour finishes.
+                </p>
+              </div>
+              <span className="font-mono text-xs font-bold text-[#75479c] tabular-nums shrink-0">
+                {arrivedAtPoint.length} pending unload
+              </span>
             </div>
-            <span className="font-mono text-xs font-bold text-[#75479c] tabular-nums shrink-0">
-              {arrivedAtPoint.length} unloading
-            </span>
+
+            {/* Zone-Wise Pending to Unload After Acknowledge */}
+            <div className="grid grid-cols-3 gap-2">
+              {pendingUnloadByZone.map((z) => {
+                const active = arrivedZoneFilter === z.id;
+                return (
+                  <button
+                    key={z.id}
+                    type="button"
+                    onClick={() => setArrivedZoneFilter(active ? 'ALL' : z.id)}
+                    className={`px-3 py-2 rounded-md border text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#75479c] border-[#75479c] text-white'
+                        : z.count > 0
+                          ? 'bg-purple-50/75 border-purple-200 text-[#071936] hover:border-[#75479c]'
+                          : 'bg-[#f7f9fc] border-[#dce4f0] text-slate-500 hover:border-[#c6d4e8]'
+                    }`}
+                  >
+                    <div className="font-mono text-[10.5px] font-bold tracking-wide">
+                      {z.id} ZONE
+                    </div>
+                    <div
+                      className={`font-mono text-sm font-bold tabular-nums mt-0.5 ${
+                        active ? 'text-white' : z.count > 0 ? 'text-[#75479c]' : 'text-slate-600'
+                      }`}
+                    >
+                      {z.count} {z.count === 1 ? 'TM' : 'TMs'} pending
+                    </div>
+                    <div
+                      className={`font-mono text-[10px] tabular-nums ${
+                        active ? 'text-purple-100' : 'text-slate-500'
+                      }`}
+                    >
+                      {z.volumeM3.toFixed(1)} m³
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {arrivedAtPoint.length === 0 ? (
+          {filteredArrivedAtPoint.length === 0 ? (
             <div className="p-12 text-center space-y-2">
               <Truck className="w-7 h-7 text-slate-300 mx-auto" />
               <div className="text-sm font-semibold text-[#071936]">
-                {activePoint.name} is open
+                {arrivedZoneFilter !== 'ALL'
+                  ? `No vehicles pending unload in ${arrivedZoneFilter} Zone`
+                  : `${activePoint.name} is open`}
               </div>
               <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                Acknowledge an arriving transit mixer and select its pump in step 01 to move it into unloading.
+                {arrivedZoneFilter !== 'ALL'
+                  ? 'Click the active zone button above to view all acknowledged mixers.'
+                  : 'Acknowledge an arriving transit mixer and select its pump in step 01 to move it into unloading.'}
               </p>
             </div>
           ) : (
             <>
               <div className="divide-y divide-[#eaf0f8]">
-                {arrivedAtPoint.map((trip) => {
+                {filteredArrivedAtPoint.map((trip) => {
                   const arrivedMs = trip.arrivedAt
                     ? Date.parse(trip.arrivedAt)
                     : Date.parse(trip.dispatchedAt);
@@ -669,7 +729,7 @@ export function ReceiverView({
                       <button
                         type="button"
                         onClick={() => setSelectedArrivedId(trip.id)}
-                        className="flex-1 min-w-0 text-left pl-5 pr-2 py-4 flex items-center justify-between gap-3 cursor-pointer"
+                        className="flex-1 min-w-0 text-left px-5 py-4 flex items-center justify-between gap-3 cursor-pointer"
                       >
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
@@ -691,6 +751,7 @@ export function ReceiverView({
                           </div>
                           <div className="text-xs text-slate-500 mt-0.5">
                             <span className="font-mono">{trip.tripCode}</span> · {trip.plantId} ·
+                            {trip.batchNumber ? ` Batch ${trip.batchNumber} · ` : ' '}
                             Arrived{' '}
                             <span className="font-mono tabular-nums">
                               {formatShortTime(trip.arrivedAt ? new Date(trip.arrivedAt) : null)}
@@ -705,19 +766,6 @@ export function ReceiverView({
                           <div className="text-[11px] text-slate-500">Pump stopwatch</div>
                         </div>
                       </button>
-
-                      <div className="flex items-center pr-3 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteTrip(trip)}
-                          disabled={busyAction === `delete-${trip.id}`}
-                          title={`Delete ${trip.tmNumber} (${trip.tripCode})`}
-                          aria-label={`Delete entry ${trip.tmNumber} (${trip.tripCode})`}
-                          className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-md text-slate-400 hover:text-[#bd3861] hover:bg-rose-50 transition-colors disabled:opacity-45 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
                     </div>
                   );
                 })}
@@ -838,16 +886,6 @@ export function ReceiverView({
                       <span className="font-mono font-medium text-emerald-700 tabular-nums">
                         Closed {formatShortTime(trip.completedAt ? new Date(trip.completedAt) : null)}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteTrip(trip)}
-                        disabled={busyAction === `delete-${trip.id}`}
-                        title={`Delete ${trip.tmNumber} (${trip.tripCode})`}
-                        aria-label={`Delete entry ${trip.tmNumber} (${trip.tripCode})`}
-                        className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md text-slate-400 hover:text-[#bd3861] hover:bg-rose-50 transition-colors disabled:opacity-45 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
                     </div>
                   </div>
                 ))}

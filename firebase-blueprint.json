@@ -68,6 +68,14 @@
         "quantityM3": {
           "type": "number"
         },
+        "batchNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "temperatureC": {
+          "type": "number"
+        },
         "status": {
           "type": "string",
           "enum": ["IN_TRANSIT", "ARRIVED", "COMPLETED"]
