@@ -97,12 +97,18 @@ export function ControlTowerView({
   const [savingSla, setSavingSla] = useState(false);
   const [slaError, setSlaError] = useState<string | null>(null);
 
+  const hasLiveTimers = useMemo(
+    () => trips.some((t) => t.status !== 'COMPLETED'),
+    [trips],
+  );
+
   useEffect(() => {
+    if (!hasLiveTimers) return;
     const timer = window.setInterval(() => {
       setSlaTickMs(Date.now());
     }, 10_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [hasLiveTimers]);
 
   useEffect(() => {
     setVisibleTripLimit(50);
@@ -118,26 +124,56 @@ export function ControlTowerView({
   const warningMs = config.warningMinutes * 60_000;
   const overdueMs = config.overdueMinutes * 60_000;
 
-  const enrichedTrips = useMemo(() => {
-    const effectiveNowMs = Math.max(slaTickMs, Date.now());
+  const parsedBaseTrips = useMemo(() => {
     return trips.map((trip) => {
-      const dispatchMs = parseIsoMs(trip.dispatchedAt) ?? effectiveNowMs;
+      const dispatchMs = parseIsoMs(trip.dispatchedAt) ?? Date.now();
       const arrivedMs = parseIsoMs(trip.arrivedAt);
       const completedMs = parseIsoMs(trip.completedAt);
 
-      let transitMs = 0;
-      if (trip.status === 'IN_TRANSIT') {
-        transitMs = Math.max(0, effectiveNowMs - dispatchMs);
-      } else if (arrivedMs !== null) {
-        transitMs = Math.max(0, arrivedMs - dispatchMs);
+      let staticTransitMs = 0;
+      if (trip.status !== 'IN_TRANSIT' && arrivedMs !== null) {
+        staticTransitMs = Math.max(0, arrivedMs - dispatchMs);
       }
 
-      let unloadingMs = 0;
-      if (trip.status === 'ARRIVED' && arrivedMs !== null) {
-        unloadingMs = Math.max(0, effectiveNowMs - arrivedMs);
-      } else if (trip.status === 'COMPLETED' && arrivedMs !== null && completedMs !== null) {
-        unloadingMs = Math.max(0, completedMs - arrivedMs);
+      let staticUnloadingMs = 0;
+      if (trip.status === 'COMPLETED' && arrivedMs !== null && completedMs !== null) {
+        staticUnloadingMs = Math.max(0, completedMs - arrivedMs);
       }
+
+      const staticSlaRatio = Math.min(100, (staticTransitMs / Math.max(1, overdueMs)) * 100);
+      const searchText = `${trip.tmNumber} ${trip.tripCode} ${trip.batchNumber} ${trip.plantId} ${trip.plantName} ${trip.pumpName} ${trip.zone} ${trip.unloadingPointId} ${trip.unloadingPointName}`.toLowerCase();
+
+      return {
+        ...trip,
+        dispatchMs,
+        arrivedMs,
+        transitMs: staticTransitMs,
+        unloadingMs: staticUnloadingMs,
+        isOverdue: false,
+        isWarning: false,
+        overdueByMin: 0,
+        slaRatio: staticSlaRatio,
+        searchText,
+      };
+    });
+  }, [trips, overdueMs]);
+
+  const enrichedTrips = useMemo(() => {
+    const effectiveNowMs = Math.max(slaTickMs, Date.now());
+    return parsedBaseTrips.map((trip) => {
+      if (trip.status === 'COMPLETED') {
+        return trip;
+      }
+
+      const transitMs =
+        trip.status === 'IN_TRANSIT'
+          ? Math.max(0, effectiveNowMs - trip.dispatchMs)
+          : trip.transitMs;
+
+      const unloadingMs =
+        trip.status === 'ARRIVED' && trip.arrivedMs !== null
+          ? Math.max(0, effectiveNowMs - trip.arrivedMs)
+          : trip.unloadingMs;
 
       const isOverdue = trip.status === 'IN_TRANSIT' && transitMs >= overdueMs;
       const isWarning = trip.status === 'IN_TRANSIT' && !isOverdue && transitMs >= warningMs;
@@ -146,8 +182,6 @@ export function ControlTowerView({
 
       return {
         ...trip,
-        dispatchMs,
-        arrivedMs,
         transitMs,
         unloadingMs,
         isOverdue,
@@ -156,7 +190,7 @@ export function ControlTowerView({
         slaRatio,
       };
     });
-  }, [trips, slaTickMs, warningMs, overdueMs]);
+  }, [parsedBaseTrips, slaTickMs, warningMs, overdueMs]);
 
   const metrics = useMemo(() => {
     let completedM3 = 0;
@@ -218,10 +252,7 @@ export function ControlTowerView({
         if (statusFilter === 'COMPLETED' && t.status !== 'COMPLETED') return false;
         if (plantFilter !== 'ALL' && t.plantId !== plantFilter) return false;
         if (zoneFilter !== 'ALL' && t.zone !== zoneFilter) return false;
-        if (q) {
-          const hay = `${t.tmNumber} ${t.tripCode} ${t.batchNumber} ${t.plantId} ${t.plantName} ${t.pumpName} ${t.zone} ${t.unloadingPointId} ${t.unloadingPointName}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
+        if (q && !t.searchText.includes(q)) return false;
         return true;
       })
       .sort((a, b) => {
@@ -238,109 +269,145 @@ export function ControlTowerView({
     [filteredTrips, visibleTripLimit],
   );
 
-  const plantStats = useMemo(() => {
-    const rows = RMX_PLANTS.map((plant) => {
-      let dispatchedTrips = 0;
-      let inTransit = 0;
-      let totalM3 = 0;
-      for (const t of trips) {
-        if (t.plantId === plant.id) {
-          dispatchedTrips += 1;
-          totalM3 += t.quantityM3;
-          if (t.status === 'IN_TRANSIT') inTransit += 1;
+  const { plantStats, zoneStats, unassignedZoneStats } = useMemo(() => {
+    const plantBuckets = new Map<
+      string,
+      { dispatchedTrips: number; inTransit: number; totalM3: number }
+    >();
+    const pumpBuckets = new Map<
+      string,
+      {
+        activeOnPump: TripRecord[];
+        pumpUnloadingM3: number;
+        pumpCompletedTrips: number;
+        pumpPlacedM3: number;
+      }
+    >();
+    const zoneBuckets = new Map<
+      string,
+      {
+        unloadingNow: number;
+        unloadingM3: number;
+        completedTrips: number;
+        receivedM3: number;
+        activeMixers: TripRecord[];
+      }
+    >();
+    const unassigned = {
+      unloadingNow: 0,
+      unloadingM3: 0,
+      completedTrips: 0,
+      receivedM3: 0,
+    };
+
+    for (const t of trips) {
+      let pBucket = plantBuckets.get(t.plantId);
+      if (!pBucket) {
+        pBucket = { dispatchedTrips: 0, inTransit: 0, totalM3: 0 };
+        plantBuckets.set(t.plantId, pBucket);
+      }
+      pBucket.dispatchedTrips += 1;
+      pBucket.totalM3 += t.quantityM3;
+      if (t.status === 'IN_TRANSIT') pBucket.inTransit += 1;
+
+      if (t.pumpId) {
+        let pmBucket = pumpBuckets.get(t.pumpId);
+        if (!pmBucket) {
+          pmBucket = {
+            activeOnPump: [],
+            pumpUnloadingM3: 0,
+            pumpCompletedTrips: 0,
+            pumpPlacedM3: 0,
+          };
+          pumpBuckets.set(t.pumpId, pmBucket);
+        }
+        if (t.status === 'ARRIVED') {
+          pmBucket.activeOnPump.push(t);
+          pmBucket.pumpUnloadingM3 += t.quantityM3;
+        } else if (t.status === 'COMPLETED') {
+          pmBucket.pumpCompletedTrips += 1;
+          pmBucket.pumpPlacedM3 += t.quantityM3;
         }
       }
-      return { ...plant, dispatchedTrips, inTransit, totalM3 };
-    });
-    const maxM3 = Math.max(1, ...rows.map((r) => r.totalM3));
-    return rows.map((r) => ({ ...r, sharePct: (r.totalM3 / maxM3) * 100 }));
-  }, [trips]);
 
-  const zoneStats = useMemo(() => {
-    const rows = UNLOADING_ZONES.map((zoneMeta) => {
-      let unloadingNow = 0;
-      let unloadingM3 = 0;
-      let completedTrips = 0;
-      let receivedM3 = 0;
-      const activeMixers: TripRecord[] = [];
-
-      const zonePumps = getPumpsByZone(zoneMeta.id).map((pump) => {
-        const activeOnPump: TripRecord[] = [];
-        let pumpUnloadingM3 = 0;
-        let pumpCompletedTrips = 0;
-        let pumpPlacedM3 = 0;
-
-        for (const t of trips) {
-          if (t.pumpId === pump.id) {
-            if (t.status === 'ARRIVED') {
-              activeOnPump.push(t);
-              pumpUnloadingM3 += t.quantityM3;
-            } else if (t.status === 'COMPLETED') {
-              pumpCompletedTrips += 1;
-              pumpPlacedM3 += t.quantityM3;
-            }
-          }
+      if (t.zone) {
+        let zBucket = zoneBuckets.get(t.zone);
+        if (!zBucket) {
+          zBucket = {
+            unloadingNow: 0,
+            unloadingM3: 0,
+            completedTrips: 0,
+            receivedM3: 0,
+            activeMixers: [],
+          };
+          zoneBuckets.set(t.zone, zBucket);
         }
+        if (t.status === 'ARRIVED') {
+          zBucket.unloadingNow += 1;
+          zBucket.unloadingM3 += t.quantityM3;
+          zBucket.activeMixers.push(t);
+        } else if (t.status === 'COMPLETED') {
+          zBucket.completedTrips += 1;
+          zBucket.receivedM3 += t.quantityM3;
+        }
+      } else {
+        if (t.status === 'ARRIVED') {
+          unassigned.unloadingNow += 1;
+          unassigned.unloadingM3 += t.quantityM3;
+        } else if (t.status === 'COMPLETED') {
+          unassigned.completedTrips += 1;
+          unassigned.receivedM3 += t.quantityM3;
+        }
+      }
+    }
+
+    const pRows = RMX_PLANTS.map((plant) => {
+      const b = plantBuckets.get(plant.id);
+      return {
+        ...plant,
+        dispatchedTrips: b?.dispatchedTrips ?? 0,
+        inTransit: b?.inTransit ?? 0,
+        totalM3: b?.totalM3 ?? 0,
+      };
+    });
+    const maxPlantM3 = Math.max(1, ...pRows.map((r) => r.totalM3));
+    const computedPlants = pRows.map((r) => ({ ...r, sharePct: (r.totalM3 / maxPlantM3) * 100 }));
+
+    const zRows = UNLOADING_ZONES.map((zoneMeta) => {
+      const zb = zoneBuckets.get(zoneMeta.id);
+      const zonePumps = getPumpsByZone(zoneMeta.id).map((pump) => {
+        const pb = pumpBuckets.get(pump.id);
         return {
           ...pump,
-          activeOnPump,
-          pumpUnloadingM3,
-          pumpCompletedTrips,
-          pumpPlacedM3,
+          activeOnPump: pb?.activeOnPump ?? [],
+          pumpUnloadingM3: pb?.pumpUnloadingM3 ?? 0,
+          pumpCompletedTrips: pb?.pumpCompletedTrips ?? 0,
+          pumpPlacedM3: pb?.pumpPlacedM3 ?? 0,
         };
       });
-
-      for (const t of trips) {
-        if (t.zone === zoneMeta.id) {
-          if (t.status === 'ARRIVED') {
-            unloadingNow += 1;
-            unloadingM3 += t.quantityM3;
-            activeMixers.push(t);
-          } else if (t.status === 'COMPLETED') {
-            completedTrips += 1;
-            receivedM3 += t.quantityM3;
-          }
-        }
-      }
-
       const activePumpCount = zonePumps.filter((p) => p.activeOnPump.length > 0).length;
-
       return {
         ...zoneMeta,
-        unloadingNow,
-        unloadingM3,
-        completedTrips,
-        receivedM3,
-        activeMixers,
+        unloadingNow: zb?.unloadingNow ?? 0,
+        unloadingM3: zb?.unloadingM3 ?? 0,
+        completedTrips: zb?.completedTrips ?? 0,
+        receivedM3: zb?.receivedM3 ?? 0,
+        activeMixers: zb?.activeMixers ?? [],
         activePumpCount,
         pumps: zonePumps,
       };
     });
-
-    const maxPlacedM3 = Math.max(1, ...rows.map((r) => r.receivedM3));
-    return rows.map((r) => ({
+    const maxZonePlacedM3 = Math.max(1, ...zRows.map((r) => r.receivedM3));
+    const computedZones = zRows.map((r) => ({
       ...r,
-      sharePct: (r.receivedM3 / maxPlacedM3) * 100,
+      sharePct: (r.receivedM3 / maxZonePlacedM3) * 100,
     }));
-  }, [trips]);
 
-  const unassignedZoneStats = useMemo(() => {
-    let unloadingNow = 0;
-    let unloadingM3 = 0;
-    let completedTrips = 0;
-    let receivedM3 = 0;
-    for (const t of trips) {
-      if (!t.zone) {
-        if (t.status === 'ARRIVED') {
-          unloadingNow += 1;
-          unloadingM3 += t.quantityM3;
-        } else if (t.status === 'COMPLETED') {
-          completedTrips += 1;
-          receivedM3 += t.quantityM3;
-        }
-      }
-    }
-    return { unloadingNow, unloadingM3, completedTrips, receivedM3 };
+    return {
+      plantStats: computedPlants,
+      zoneStats: computedZones,
+      unassignedZoneStats: unassigned,
+    };
   }, [trips]);
 
   const issueLists = useMemo(() => {
@@ -376,8 +443,15 @@ export function ControlTowerView({
       headline: string;
       detail: string;
     };
+    const recentCandidates =
+      trips.length <= 60
+        ? trips
+        : [...trips]
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+            .slice(0, 60);
+
     const events: ActivityEvent[] = [];
-    for (const trip of trips) {
+    for (const trip of recentCandidates) {
       const dispMs = parseIsoMs(trip.dispatchedAt);
       if (dispMs !== null) {
         const batchTemp = [
@@ -1782,23 +1856,26 @@ export function ControlTowerView({
             {filteredTrips.length > visibleTrips.length && (
               <div className="px-5 py-3.5 border-t border-[#eaf0f8] bg-[#f7f9fc] flex flex-wrap items-center justify-between gap-3 text-xs">
                 <span className="text-slate-600 font-mono tabular-nums">
-                  Showing {visibleTrips.length} of {filteredTrips.length} trips
+                  Showing {visibleTrips.length} of {filteredTrips.length} trips (Export CSV includes all{' '}
+                  {filteredTrips.length})
                 </span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setVisibleTripLimit((prev) => prev + 50)}
+                    onClick={() => setVisibleTripLimit((prev) => prev + 100)}
                     className="min-h-[34px] px-3.5 py-1.5 font-semibold text-[#071936] bg-white border border-[#c6d4e8] hover:border-[#0b74b0] rounded-md cursor-pointer"
                   >
-                    Show 50 More ({filteredTrips.length - visibleTrips.length} remaining)
+                    Show 100 More ({filteredTrips.length - visibleTrips.length} remaining)
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setVisibleTripLimit(filteredTrips.length)}
-                    className="min-h-[34px] px-3 py-1.5 font-semibold text-[#0b74b0] hover:text-[#071936] cursor-pointer"
-                  >
-                    Show All
-                  </button>
+                  {visibleTrips.length < Math.min(filteredTrips.length, 500) && (
+                    <button
+                      type="button"
+                      onClick={() => setVisibleTripLimit(Math.min(filteredTrips.length, 500))}
+                      className="min-h-[34px] px-3 py-1.5 font-semibold text-[#0b74b0] hover:text-[#071936] cursor-pointer"
+                    >
+                      Show {filteredTrips.length > 500 ? '500' : 'All'}
+                    </button>
+                  )}
                 </div>
               </div>
             )}

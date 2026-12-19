@@ -121,7 +121,7 @@ export function DispatcherView({
   const plantTrips = useMemo(() => {
     return trips
       .filter((t) => t.plantId === activePlant.id)
-      .sort((a, b) => Date.parse(b.dispatchedAt) - Date.parse(a.dispatchedAt))
+      .sort((a, b) => b.dispatchedAt.localeCompare(a.dispatchedAt))
       .slice(0, 12);
   }, [trips, activePlant.id]);
 

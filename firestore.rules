@@ -30,12 +30,13 @@ service cloud.firestore {
           'projectName', 'targetVolumeM3', 'warningMinutes', 'overdueMinutes', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'projectName', 'targetVolumeM3', 'warningMinutes', 'overdueMinutes', 'updatedAt'
+          'projectName', 'targetVolumeM3', 'warningMinutes', 'overdueMinutes', 'shiftEpoch', 'updatedAt'
         ]) &&
         data.projectName is string && data.projectName.size() >= 2 && data.projectName.size() <= 100 &&
         data.targetVolumeM3 is number && data.targetVolumeM3 >= 100 && data.targetVolumeM3 <= 500000 &&
         data.warningMinutes is number && data.warningMinutes >= 5 && data.warningMinutes <= 240 &&
         data.overdueMinutes is number && data.overdueMinutes > data.warningMinutes && data.overdueMinutes <= 360 &&
+        (!('shiftEpoch' in data) || (data.shiftEpoch is string && data.shiftEpoch.size() <= 40)) &&
         data.updatedAt is timestamp;
     }
 
@@ -133,7 +134,7 @@ service cloud.firestore {
         isValidProjectConfig(incoming()) &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'projectName', 'targetVolumeM3', 'warningMinutes', 'overdueMinutes', 'updatedAt'
+          'projectName', 'targetVolumeM3', 'warningMinutes', 'overdueMinutes', 'shiftEpoch', 'updatedAt'
         ]);
       allow delete: if false;
     }
@@ -143,7 +144,7 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /trips/{tripId} {
       allow get: if isValidId(tripId) && (resource == null || existing().status in ['IN_TRANSIT', 'ARRIVED', 'COMPLETED']);
-      allow list: if request.query.limit != null && request.query.limit <= 1000;
+      allow list: if request.query.limit != null && request.query.limit <= 2000;
 
       allow create: if isValidId(tripId) &&
         isValidTrip(incoming()) &&
@@ -340,7 +341,7 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /mixers/{tmId} {
       allow get: if isValidId(tmId) && (resource == null || existing().status in ['AVAILABLE', 'IN_TRANSIT', 'ARRIVED']);
-      allow list: if request.query.limit != null && request.query.limit <= 300;
+      allow list: if request.query.limit != null && request.query.limit <= 500;
 
       allow create: if isValidId(tmId) &&
         isValidMixer(incoming(), tmId) &&

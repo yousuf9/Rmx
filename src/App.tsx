@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ClipboardCheck, Factory, Radio, Truck } from 'lucide-react';
 import { ControlTowerView } from './components/ControlTowerView';
@@ -14,7 +14,7 @@ import {
   RMX_PLANTS,
   UNLOADING_POINTS,
 } from './constants/stations';
-import { subscribeLiveState } from './lib/api';
+import { subscribeLiveMixers, subscribeLiveState } from './lib/api';
 import type {
   ActiveTab,
   LiveAppState,
@@ -123,7 +123,9 @@ function MixFlowWorkspace() {
     const unsubscribe = subscribeLiveState(
       (next) => {
         if (!active) return;
-        applyLiveState(next);
+        setConfig(next.config);
+        setTrips(next.trips);
+        setLoading(false);
       },
       (connected) => {
         if (active) setStreamConnected(connected);
@@ -139,17 +141,58 @@ function MixFlowWorkspace() {
     };
   }, []);
 
+  const needsLiveMixers = activeTab === 'dispatch' || activeTab === 'fleet';
+
+  useEffect(() => {
+    if (!needsLiveMixers) return;
+    let active = true;
+
+    const unsubscribe = subscribeLiveMixers(
+      config.shiftEpoch || '',
+      (nextMixers) => {
+        if (active) setMixers(nextMixers);
+      },
+      (err) => {
+        if (active) setFatalError(err);
+      },
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [needsLiveMixers, config.shiftEpoch]);
+
   if (fatalError) {
     throw fatalError;
   }
 
-  const activeCount = trips.filter((t) => t.status !== 'COMPLETED').length;
-  const inTransitCount = trips.filter((t) => t.status === 'IN_TRANSIT').length;
-  const arrivedCount = trips.filter((t) => t.status === 'ARRIVED').length;
-  const actualPlacedM3 = trips
-    .filter((t) => t.status === 'COMPLETED')
-    .reduce((sum, t) => sum + t.quantityM3, 0);
-  const liveDispatchedM3 = trips.reduce((sum, t) => sum + t.quantityM3, 0);
+  const { activeCount, inTransitCount, arrivedCount, actualPlacedM3, liveDispatchedM3 } = useMemo(() => {
+    let activeC = 0;
+    let transitC = 0;
+    let arrivedC = 0;
+    let placed = 0;
+    let dispatched = 0;
+
+    for (const t of trips) {
+      dispatched += t.quantityM3;
+      if (t.status === 'COMPLETED') {
+        placed += t.quantityM3;
+      } else {
+        activeC += 1;
+        if (t.status === 'IN_TRANSIT') transitC += 1;
+        else if (t.status === 'ARRIVED') arrivedC += 1;
+      }
+    }
+
+    return {
+      activeCount: activeC,
+      inTransitCount: transitC,
+      arrivedCount: arrivedC,
+      actualPlacedM3: placed,
+      liveDispatchedM3: dispatched,
+    };
+  }, [trips]);
 
   const handleOpenStation = (stationId: string) => {
     if (getPlantById(stationId)) {

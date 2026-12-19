@@ -52,30 +52,37 @@ export function ReceiverView({
   const activePoint = getPointById(selectedPointId) || UNLOADING_POINTS[0];
   const overdueMs = config.overdueMinutes * 60_000;
 
-  const inboundTrips = useMemo(() => {
+  const { inboundTrips, arrivedAtPoint, completedAtPoint } = useMemo(() => {
     const q = searchTm.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-    return trips
-      .filter((t) => t.status === 'IN_TRANSIT')
-      .filter((t) => {
-        if (!q) return true;
-        const tmClean = t.tmId.toLowerCase();
-        const codeClean = t.tripCode.toLowerCase().replace(/[^a-z0-9]/g, '');
-        return tmClean.includes(q) || codeClean.includes(q);
-      })
-      .sort((a, b) => Date.parse(a.dispatchedAt) - Date.parse(b.dispatchedAt));
+    const inbound: TripRecord[] = [];
+    const arrived: TripRecord[] = [];
+    const completed: TripRecord[] = [];
+
+    for (const t of trips) {
+      if (t.status === 'IN_TRANSIT') {
+        if (q) {
+          const tmClean = t.tmId.toLowerCase();
+          const codeClean = t.tripCode.toLowerCase().replace(/[^a-z0-9]/g, '');
+          if (!tmClean.includes(q) && !codeClean.includes(q)) continue;
+        }
+        inbound.push(t);
+      } else if (t.status === 'ARRIVED') {
+        arrived.push(t);
+      } else if (t.status === 'COMPLETED') {
+        completed.push(t);
+      }
+    }
+
+    inbound.sort((a, b) => a.dispatchedAt.localeCompare(b.dispatchedAt));
+    arrived.sort((a, b) => (a.arrivedAt || '').localeCompare(b.arrivedAt || ''));
+    completed.sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
+
+    return {
+      inboundTrips: inbound,
+      arrivedAtPoint: arrived,
+      completedAtPoint: completed,
+    };
   }, [trips, searchTm]);
-
-  const arrivedAtPoint = useMemo(() => {
-    return trips
-      .filter((t) => t.status === 'ARRIVED')
-      .sort((a, b) => Date.parse(a.arrivedAt || '') - Date.parse(b.arrivedAt || ''));
-  }, [trips]);
-
-  const completedAtPoint = useMemo(() => {
-    return trips
-      .filter((t) => t.status === 'COMPLETED')
-      .sort((a, b) => Date.parse(b.completedAt || '') - Date.parse(a.completedAt || ''));
-  }, [trips]);
 
   const activeUnloadingByPump = useMemo(() => {
     const map = new Map<string, TripRecord[]>();

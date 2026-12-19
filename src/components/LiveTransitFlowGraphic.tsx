@@ -89,60 +89,92 @@ export function LiveTransitFlowGraphic({
   const [hoveredTripId, setHoveredTripId] = useState<string | null>(null);
   const [assignPumpId, setAssignPumpId] = useState<string>(UNLOADING_PUMPS[0]?.id || 'PUMP-01');
 
-  const inTransitTrips = useMemo(
-    () =>
-      trips
-        .filter((t) => t.status === 'IN_TRANSIT')
-        .sort((a, b) => Number(b.isOverdue) - Number(a.isOverdue) || b.transitMs - a.transitMs),
-    [trips],
-  );
-  const arrivedTrips = useMemo(() => trips.filter((t) => t.status === 'ARRIVED'), [trips]);
+  const { inTransitTrips, arrivedTrips, plantMetrics, zoneMetrics } = useMemo(() => {
+    const inTransit: EnrichedControlTrip[] = [];
+    const arrived: EnrichedControlTrip[] = [];
+    const plantBuckets = new Map<string, { transitCount: number; overdueCount: number; totalVol: number }>();
+    const zoneBuckets = new Map<
+      string,
+      { zoneMixers: EnrichedControlTrip[]; unloadingM3: number; completedCount: number; placedM3: number }
+    >();
+    let totalZonePlacedRaw = 0;
 
-  const plantY = (idx: number) => 30 + idx * 34;
-  const zoneY = (idx: number) => 96 + idx * 126;
+    for (const t of trips) {
+      let pb = plantBuckets.get(t.plantId);
+      if (!pb) {
+        pb = { transitCount: 0, overdueCount: 0, totalVol: 0 };
+        plantBuckets.set(t.plantId, pb);
+      }
+      pb.totalVol += t.quantityM3;
 
-  const plantMetrics = useMemo(() => {
-    const map = RMX_PLANTS.map((p) => {
-      const plantTrips = trips.filter((t) => t.plantId === p.id);
-      const transit = plantTrips.filter((t) => t.status === 'IN_TRANSIT');
-      const overdue = transit.filter((t) => t.isOverdue).length;
-      const vol = plantTrips.reduce((s, t) => s + t.quantityM3, 0);
+      if (t.status === 'IN_TRANSIT') {
+        inTransit.push(t);
+        pb.transitCount += 1;
+        if (t.isOverdue) pb.overdueCount += 1;
+      } else if (t.status === 'ARRIVED') {
+        arrived.push(t);
+        if (t.zone) {
+          let zb = zoneBuckets.get(t.zone);
+          if (!zb) {
+            zb = { zoneMixers: [], unloadingM3: 0, completedCount: 0, placedM3: 0 };
+            zoneBuckets.set(t.zone, zb);
+          }
+          zb.zoneMixers.push(t);
+          zb.unloadingM3 += t.quantityM3;
+        }
+      } else if (t.status === 'COMPLETED' && t.zone) {
+        totalZonePlacedRaw += t.quantityM3;
+        let zb = zoneBuckets.get(t.zone);
+        if (!zb) {
+          zb = { zoneMixers: [], unloadingM3: 0, completedCount: 0, placedM3: 0 };
+          zoneBuckets.set(t.zone, zb);
+        }
+        zb.completedCount += 1;
+        zb.placedM3 += t.quantityM3;
+      }
+    }
+
+    inTransit.sort(
+      (a, b) => Number(b.isOverdue) - Number(a.isOverdue) || b.transitMs - a.transitMs,
+    );
+
+    const pRows = RMX_PLANTS.map((p) => {
+      const pb = plantBuckets.get(p.id);
       return {
         id: p.id,
-        transitCount: transit.length,
-        overdueCount: overdue,
-        totalVol: vol,
+        transitCount: pb?.transitCount ?? 0,
+        overdueCount: pb?.overdueCount ?? 0,
+        totalVol: pb?.totalVol ?? 0,
       };
     });
-    const maxVol = Math.max(1, ...map.map((m) => m.totalVol));
-    return map.map((m) => ({ ...m, share: m.totalVol / maxVol }));
-  }, [trips]);
+    const maxVol = Math.max(1, ...pRows.map((m) => m.totalVol));
 
-  const zoneMetrics = useMemo(() => {
-    const totalZonePlaced = Math.max(
-      1,
-      trips
-        .filter((t) => t.status === 'COMPLETED' && Boolean(t.zone))
-        .reduce((s, t) => s + t.quantityM3, 0),
-    );
-    return UNLOADING_ZONES.map((z) => {
-      const zoneMixers = arrivedTrips.filter((t) => t.zone === z.id);
-      const unloadingM3 = zoneMixers.reduce((sum, t) => sum + t.quantityM3, 0);
-      const completedTrips = trips.filter(
-        (t) => t.status === 'COMPLETED' && t.zone === z.id,
-      );
-      const placedM3 = completedTrips.reduce((sum, t) => sum + t.quantityM3, 0);
+    const totalZonePlaced = Math.max(1, totalZonePlacedRaw);
+    const zRows = UNLOADING_ZONES.map((z) => {
+      const zb = zoneBuckets.get(z.id);
+      const zoneMixers = zb?.zoneMixers ?? [];
+      const placedM3 = zb?.placedM3 ?? 0;
       return {
         ...z,
         zoneMixers,
         unloadingCount: zoneMixers.length,
-        unloadingM3,
-        completedCount: completedTrips.length,
+        unloadingM3: zb?.unloadingM3 ?? 0,
+        completedCount: zb?.completedCount ?? 0,
         placedM3,
         pct: Math.min(1, placedM3 / totalZonePlaced),
       };
     });
-  }, [arrivedTrips, trips]);
+
+    return {
+      inTransitTrips: inTransit,
+      arrivedTrips: arrived,
+      plantMetrics: pRows.map((m) => ({ ...m, share: m.totalVol / maxVol })),
+      zoneMetrics: zRows,
+    };
+  }, [trips]);
+
+  const plantY = (idx: number) => 30 + idx * 34;
+  const zoneY = (idx: number) => 96 + idx * 126;
 
   const activeInspectTrip = useMemo(() => {
     const targetId = selectedTripId || hoveredTripId;

@@ -9,10 +9,15 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  startAfter,
   Timestamp,
+  where,
   writeBatch,
   type DocumentData,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   DEFAULT_CAMPAIGN_CONFIG,
   formatTmNumber,
@@ -37,11 +42,23 @@ import type {
   UnloadingZone,
 } from '../types/domain';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  clearSyncCache,
+  loadSyncCache,
+  persistMixerDeltas,
+  persistTripDeltas,
+} from './syncCache';
 
 const CONFIG_COLLECTION = 'projectConfig';
 const CONFIG_DOC_ID = 'pour_campaign';
 const TRIPS_COLLECTION = 'trips';
 const MIXERS_COLLECTION = 'mixers';
+const CACHE_SCOPE_ID = firebaseConfig.firestoreDatabaseId || firebaseConfig.projectId || 'default';
+const TRIP_PAGE_SIZE = 1000;
+const MIXER_PAGE_SIZE = 500;
+const SYNC_OVERLAP_MS = 15_000;
+const TRIP_TAIL_ROLLOVER = 850;
+const MIXER_TAIL_ROLLOVER = 420;
 
 function getOrCreateDeviceActorId(): string {
   try {
@@ -98,6 +115,7 @@ function mapConfigDoc(data: DocumentData | undefined): ProjectConfig {
         ? data.overdueMinutes
         : DEFAULT_CAMPAIGN_CONFIG.overdueMinutes,
     pinProtected: false,
+    shiftEpoch: typeof data.shiftEpoch === 'string' ? data.shiftEpoch : '',
     updatedAt: tsToIso(data.updatedAt, null),
   };
 }
@@ -187,7 +205,7 @@ function isContentionError(err: unknown): boolean {
 
 export async function fetchInitialState(): Promise<LiveAppState> {
   let configData: DocumentData | undefined;
-  let trips: TripRecord[] = [];
+  const trips: TripRecord[] = [];
   let mixers: MixerRecord[] = [];
 
   try {
@@ -198,16 +216,26 @@ export async function fetchInitialState(): Promise<LiveAppState> {
   }
 
   try {
-    const tripsSnap = await getDocs(
-      query(collection(db, TRIPS_COLLECTION), orderBy('dispatchedAt', 'desc'), limit(1000)),
-    );
-    trips = tripsSnap.docs.map((d) => mapTripDoc(d.id, d.data()));
+    let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+    for (let page = 0; page < 20; page += 1) {
+      const constraints: QueryConstraint[] = [orderBy('dispatchedAt', 'desc')];
+      if (lastDoc) {
+        constraints.push(startAfter(lastDoc));
+      }
+      constraints.push(limit(TRIP_PAGE_SIZE));
+      const tripsSnap = await getDocs(query(collection(db, TRIPS_COLLECTION), ...constraints));
+      for (const d of tripsSnap.docs) {
+        trips.push(mapTripDoc(d.id, d.data()));
+      }
+      if (tripsSnap.size < TRIP_PAGE_SIZE) break;
+      lastDoc = tripsSnap.docs[tripsSnap.docs.length - 1];
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, TRIPS_COLLECTION);
   }
 
   try {
-    const mixersSnap = await getDocs(query(collection(db, MIXERS_COLLECTION), limit(300)));
+    const mixersSnap = await getDocs(query(collection(db, MIXERS_COLLECTION), limit(MIXER_PAGE_SIZE)));
     mixers = mixersSnap.docs.map((d) => mapMixerDoc(d.id, d.data()));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, MIXERS_COLLECTION);
@@ -220,125 +248,319 @@ export async function fetchInitialState(): Promise<LiveAppState> {
   };
 }
 
+function sortTripsDesc(tripMap: Map<string, TripRecord>): TripRecord[] {
+  return Array.from(tripMap.values()).sort((a, b) =>
+    b.dispatchedAt.localeCompare(a.dispatchedAt),
+  );
+}
+
 export function subscribeLiveState(
-  onUpdate: (state: LiveAppState) => void,
+  onUpdate: (state: Pick<LiveAppState, 'config' | 'trips'>) => void,
   onStatusChange?: (connected: boolean) => void,
   onError?: (error: Error) => void,
 ): () => void {
   let disposed = false;
   let retryAttempt = 0;
   let retryTimer: number | null = null;
-  let activeUnsubscribes: Array<() => void> = [];
+  let rolloverTimer: number | null = null;
+  let unsubConfig: (() => void) | null = null;
+  let unsubTripsTail: (() => void) | null = null;
 
   let latestConfig: ProjectConfig = {
     ...DEFAULT_CAMPAIGN_CONFIG,
     pinProtected: false,
+    shiftEpoch: '',
     updatedAt: null,
   };
-  let latestTrips: TripRecord[] = [];
-  let latestMixers: MixerRecord[] = [];
-
-  let tripsLoaded = false;
-  let mixersLoaded = false;
+  let knownShiftEpoch = '';
   let configLoaded = false;
+  let tripsLoaded = false;
+  let cacheInitialized = false;
+  let catchupInFlight = false;
+  let catchupRequested = false;
 
-  const cleanupListeners = () => {
-    for (const unsub of activeUnsubscribes) {
+  const tripMap = new Map<string, TripRecord>();
+  let tripWatermarkMs = 0;
+
+  const cleanupTripTail = () => {
+    if (rolloverTimer !== null) {
+      window.clearTimeout(rolloverTimer);
+      rolloverTimer = null;
+    }
+    if (unsubTripsTail) {
       try {
-        unsub();
+        unsubTripsTail();
       } catch {
         // ignore unsubscribe cleanup errors
       }
+      unsubTripsTail = null;
     }
-    activeUnsubscribes = [];
+  };
+
+  const cleanupAll = () => {
+    cleanupTripTail();
+    if (unsubConfig) {
+      try {
+        unsubConfig();
+      } catch {
+        // ignore unsubscribe cleanup errors
+      }
+      unsubConfig = null;
+    }
   };
 
   const emitIfReady = () => {
     if (disposed) return;
-    if (tripsLoaded && mixersLoaded && configLoaded) {
+    if (configLoaded && tripsLoaded) {
       retryAttempt = 0;
       onUpdate({
         config: latestConfig,
-        trips: latestTrips,
-        mixers: latestMixers,
+        trips: sortTripsDesc(tripMap),
       });
       onStatusChange?.(true);
     }
   };
 
-  const attachListeners = () => {
+  const handleStreamError = (err: unknown, op: OperationType, path: string) => {
     if (disposed) return;
-    cleanupListeners();
+    onStatusChange?.(false);
 
-    const handleStreamError = (err: unknown, op: OperationType, path: string) => {
-      if (disposed) return;
-      onStatusChange?.(false);
+    if (isFatalFirestoreError(err)) {
+      cleanupAll();
+      try {
+        handleFirestoreError(err, op, path);
+      } catch (wrapped) {
+        if (onError) {
+          onError(wrapped as Error);
+        } else {
+          throw wrapped;
+        }
+      }
+      return;
+    }
 
-      if (isFatalFirestoreError(err)) {
-        cleanupListeners();
-        try {
-          handleFirestoreError(err, op, path);
-        } catch (wrapped) {
-          if (onError) {
-            onError(wrapped as Error);
-          } else {
-            throw wrapped;
+    if (retryTimer === null) {
+      const delayMs = Math.min(15_000, 2000 * Math.pow(2, retryAttempt));
+      retryAttempt = Math.min(retryAttempt + 1, 4);
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        if (!unsubConfig) {
+          attachConfigListener();
+        }
+        void syncTripsAndAttachTail(false);
+      }, delayMs);
+    }
+  };
+
+  const attachTripTailListener = () => {
+    if (disposed) return;
+    cleanupTripTail();
+
+    const tailFromMs = tripWatermarkMs > 0 ? Math.max(0, tripWatermarkMs - SYNC_OVERLAP_MS) : 0;
+    const tailQuery =
+      tailFromMs > 0
+        ? query(
+            collection(db, TRIPS_COLLECTION),
+            where('updatedAt', '>=', Timestamp.fromMillis(tailFromMs)),
+            orderBy('updatedAt', 'asc'),
+            limit(TRIP_PAGE_SIZE),
+          )
+        : query(
+            collection(db, TRIPS_COLLECTION),
+            orderBy('updatedAt', 'asc'),
+            limit(TRIP_PAGE_SIZE),
+          );
+
+    unsubTripsTail = onSnapshot(
+      tailQuery,
+      (snap) => {
+        if (disposed) return;
+        const changedTrips: TripRecord[] = [];
+        let maxConfirmedMs = tripWatermarkMs;
+
+        for (const change of snap.docChanges()) {
+          if (change.type === 'added' || change.type === 'modified') {
+            const data = change.doc.data();
+            const rec = mapTripDoc(change.doc.id, data);
+            tripMap.set(change.doc.id, rec);
+            changedTrips.push(rec);
+            if (!change.doc.metadata.hasPendingWrites && data.updatedAt instanceof Timestamp) {
+              const ms = data.updatedAt.toMillis();
+              if (ms > maxConfirmedMs) maxConfirmedMs = ms;
+            }
           }
         }
-        return;
-      }
 
-      // Transient network / contention error: schedule clean reconnect without crashing UI
-      if (retryTimer === null) {
-        const delayMs = Math.min(15_000, 2000 * Math.pow(2, retryAttempt));
-        retryAttempt = Math.min(retryAttempt + 1, 4);
-        retryTimer = window.setTimeout(() => {
-          retryTimer = null;
-          attachListeners();
-        }, delayMs);
-      }
-    };
+        if (maxConfirmedMs > tripWatermarkMs) {
+          tripWatermarkMs = maxConfirmedMs;
+        }
+        if (changedTrips.length > 0) {
+          void persistTripDeltas(CACHE_SCOPE_ID, changedTrips, {
+            shiftEpoch: knownShiftEpoch,
+            tripWatermarkMs,
+          });
+        }
 
-    const unsubConfig = onSnapshot(
-      doc(db, CONFIG_COLLECTION, CONFIG_DOC_ID),
-      (snap) => {
-        latestConfig = mapConfigDoc(snap.exists() ? snap.data() : undefined);
-        configLoaded = true;
-        emitIfReady();
-      },
-      (error) => {
-        handleStreamError(error, OperationType.GET, `${CONFIG_COLLECTION}/${CONFIG_DOC_ID}`);
-      },
-    );
-
-    const unsubTrips = onSnapshot(
-      query(collection(db, TRIPS_COLLECTION), orderBy('dispatchedAt', 'desc'), limit(1000)),
-      (snap) => {
-        latestTrips = snap.docs.map((d) => mapTripDoc(d.id, d.data()));
         tripsLoaded = true;
         emitIfReady();
+
+        if (snap.size >= TRIP_TAIL_ROLLOVER && maxConfirmedMs > tailFromMs + SYNC_OVERLAP_MS) {
+          if (rolloverTimer === null) {
+            rolloverTimer = window.setTimeout(() => {
+              rolloverTimer = null;
+              attachTripTailListener();
+            }, 250);
+          }
+        }
       },
       (error) => {
         handleStreamError(error, OperationType.LIST, TRIPS_COLLECTION);
       },
     );
-
-    const unsubMixers = onSnapshot(
-      query(collection(db, MIXERS_COLLECTION), limit(300)),
-      (snap) => {
-        latestMixers = snap.docs.map((d) => mapMixerDoc(d.id, d.data()));
-        mixersLoaded = true;
-        emitIfReady();
-      },
-      (error) => {
-        handleStreamError(error, OperationType.LIST, MIXERS_COLLECTION);
-      },
-    );
-
-    activeUnsubscribes = [unsubConfig, unsubTrips, unsubMixers];
   };
 
-  attachListeners();
+  const syncTripsAndAttachTail = async (forceReset: boolean) => {
+    if (disposed) return;
+    if (catchupInFlight) {
+      catchupRequested = true;
+      return;
+    }
+    catchupInFlight = true;
+
+    try {
+      cleanupTripTail();
+
+      if (forceReset) {
+        tripMap.clear();
+        tripWatermarkMs = 0;
+        tripsLoaded = false;
+        await clearSyncCache(CACHE_SCOPE_ID, knownShiftEpoch);
+      } else if (!cacheInitialized) {
+        cacheInitialized = true;
+        const cached = await loadSyncCache(CACHE_SCOPE_ID);
+        if (disposed) return;
+
+        if (knownShiftEpoch && cached.meta.shiftEpoch !== knownShiftEpoch) {
+          await clearSyncCache(CACHE_SCOPE_ID, knownShiftEpoch);
+        } else if (cached.trips.length > 0) {
+          const probeSnap = await getDocs(query(collection(db, TRIPS_COLLECTION), limit(1)));
+          if (disposed) return;
+          if (probeSnap.empty) {
+            await clearSyncCache(CACHE_SCOPE_ID, knownShiftEpoch);
+          } else {
+            for (const t of cached.trips) {
+              tripMap.set(t.id, t);
+            }
+            tripWatermarkMs = cached.meta.tripWatermarkMs;
+            tripsLoaded = true;
+            emitIfReady();
+          }
+        }
+      }
+
+      const sinceMs = tripWatermarkMs > 0 ? Math.max(0, tripWatermarkMs - SYNC_OVERLAP_MS) : 0;
+      let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+      let maxConfirmedMs = tripWatermarkMs;
+      const caughtUpTrips: TripRecord[] = [];
+
+      for (let page = 0; page < 20; page += 1) {
+        const constraints: QueryConstraint[] = [];
+        if (sinceMs > 0) {
+          constraints.push(where('updatedAt', '>=', Timestamp.fromMillis(sinceMs)));
+        }
+        constraints.push(orderBy('updatedAt', 'asc'));
+        if (lastDoc) {
+          constraints.push(startAfter(lastDoc));
+        }
+        constraints.push(limit(TRIP_PAGE_SIZE));
+
+        const snap = await getDocs(query(collection(db, TRIPS_COLLECTION), ...constraints));
+        if (disposed) return;
+
+        for (const d of snap.docs) {
+          const data = d.data();
+          const rec = mapTripDoc(d.id, data);
+          tripMap.set(d.id, rec);
+          caughtUpTrips.push(rec);
+          if (data.updatedAt instanceof Timestamp) {
+            const ms = data.updatedAt.toMillis();
+            if (ms > maxConfirmedMs) maxConfirmedMs = ms;
+          }
+        }
+
+        if (snap.size < TRIP_PAGE_SIZE) {
+          break;
+        }
+        lastDoc = snap.docs[snap.docs.length - 1];
+      }
+
+      if (maxConfirmedMs > tripWatermarkMs) {
+        tripWatermarkMs = maxConfirmedMs;
+      }
+      if (caughtUpTrips.length > 0 || forceReset) {
+        await persistTripDeltas(CACHE_SCOPE_ID, caughtUpTrips, {
+          shiftEpoch: knownShiftEpoch,
+          tripWatermarkMs,
+        });
+      }
+
+      tripsLoaded = true;
+      emitIfReady();
+      attachTripTailListener();
+    } catch (error) {
+      handleStreamError(error, OperationType.LIST, TRIPS_COLLECTION);
+    } finally {
+      catchupInFlight = false;
+      if (catchupRequested && !disposed) {
+        catchupRequested = false;
+        void syncTripsAndAttachTail(false);
+      }
+    }
+  };
+
+  const attachConfigListener = () => {
+    if (disposed) return;
+    if (unsubConfig) {
+      try {
+        unsubConfig();
+      } catch {
+        // ignore cleanup error
+      }
+      unsubConfig = null;
+    }
+
+    unsubConfig = onSnapshot(
+      doc(db, CONFIG_COLLECTION, CONFIG_DOC_ID),
+      (snap) => {
+        if (disposed) return;
+        const mapped = mapConfigDoc(snap.exists() ? snap.data() : undefined);
+        const nextEpoch = mapped.shiftEpoch || '';
+        const epochChanged =
+          configLoaded && nextEpoch !== '' && nextEpoch !== knownShiftEpoch;
+
+        latestConfig = mapped;
+        if (nextEpoch) {
+          knownShiftEpoch = nextEpoch;
+        }
+
+        const firstConfigLoad = !configLoaded;
+        configLoaded = true;
+
+        if (epochChanged) {
+          void syncTripsAndAttachTail(true);
+        } else if (firstConfigLoad) {
+          void syncTripsAndAttachTail(false);
+        } else {
+          emitIfReady();
+        }
+      },
+      (error) => {
+        handleStreamError(error, OperationType.GET, `${CONFIG_COLLECTION}/${CONFIG_DOC_ID}`);
+      },
+    );
+  };
+
+  attachConfigListener();
 
   return () => {
     disposed = true;
@@ -346,7 +568,200 @@ export function subscribeLiveState(
       window.clearTimeout(retryTimer);
       retryTimer = null;
     }
-    cleanupListeners();
+    cleanupAll();
+  };
+}
+
+export function subscribeLiveMixers(
+  shiftEpoch: string,
+  onUpdate: (mixers: MixerRecord[]) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  let disposed = false;
+  let retryAttempt = 0;
+  let retryTimer: number | null = null;
+  let rolloverTimer: number | null = null;
+  let unsubMixersTail: (() => void) | null = null;
+
+  const mixerMap = new Map<string, MixerRecord>();
+  let mixerWatermarkMs = 0;
+
+  const cleanupTail = () => {
+    if (rolloverTimer !== null) {
+      window.clearTimeout(rolloverTimer);
+      rolloverTimer = null;
+    }
+    if (unsubMixersTail) {
+      try {
+        unsubMixersTail();
+      } catch {
+        // ignore cleanup error
+      }
+      unsubMixersTail = null;
+    }
+  };
+
+  const emitMixers = () => {
+    if (disposed) return;
+    retryAttempt = 0;
+    onUpdate(Array.from(mixerMap.values()));
+  };
+
+  const handleMixerError = (err: unknown) => {
+    if (disposed) return;
+    if (isFatalFirestoreError(err)) {
+      cleanupTail();
+      try {
+        handleFirestoreError(err, OperationType.LIST, MIXERS_COLLECTION);
+      } catch (wrapped) {
+        if (onError) onError(wrapped as Error);
+      }
+      return;
+    }
+
+    if (retryTimer === null) {
+      const delayMs = Math.min(15_000, 2000 * Math.pow(2, retryAttempt));
+      retryAttempt = Math.min(retryAttempt + 1, 4);
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        void startSync();
+      }, delayMs);
+    }
+  };
+
+  const attachMixerTail = () => {
+    if (disposed) return;
+    cleanupTail();
+
+    const tailFromMs = mixerWatermarkMs > 0 ? Math.max(0, mixerWatermarkMs - SYNC_OVERLAP_MS) : 0;
+    const tailQuery =
+      tailFromMs > 0
+        ? query(
+            collection(db, MIXERS_COLLECTION),
+            where('updatedAt', '>=', Timestamp.fromMillis(tailFromMs)),
+            orderBy('updatedAt', 'asc'),
+            limit(MIXER_PAGE_SIZE),
+          )
+        : query(
+            collection(db, MIXERS_COLLECTION),
+            orderBy('updatedAt', 'asc'),
+            limit(MIXER_PAGE_SIZE),
+          );
+
+    unsubMixersTail = onSnapshot(
+      tailQuery,
+      (snap) => {
+        if (disposed) return;
+        const changedMixers: MixerRecord[] = [];
+        let maxConfirmedMs = mixerWatermarkMs;
+
+        for (const change of snap.docChanges()) {
+          if (change.type === 'added' || change.type === 'modified') {
+            const data = change.doc.data();
+            const rec = mapMixerDoc(change.doc.id, data);
+            mixerMap.set(change.doc.id, rec);
+            changedMixers.push(rec);
+            if (!change.doc.metadata.hasPendingWrites && data.updatedAt instanceof Timestamp) {
+              const ms = data.updatedAt.toMillis();
+              if (ms > maxConfirmedMs) maxConfirmedMs = ms;
+            }
+          }
+        }
+
+        if (maxConfirmedMs > mixerWatermarkMs) {
+          mixerWatermarkMs = maxConfirmedMs;
+        }
+        if (changedMixers.length > 0) {
+          void persistMixerDeltas(CACHE_SCOPE_ID, changedMixers, { mixerWatermarkMs });
+          emitMixers();
+        } else if (mixerMap.size === 0 && snap.empty) {
+          emitMixers();
+        }
+
+        if (snap.size >= MIXER_TAIL_ROLLOVER && maxConfirmedMs > tailFromMs + SYNC_OVERLAP_MS) {
+          if (rolloverTimer === null) {
+            rolloverTimer = window.setTimeout(() => {
+              rolloverTimer = null;
+              attachMixerTail();
+            }, 250);
+          }
+        }
+      },
+      (error) => {
+        handleMixerError(error);
+      },
+    );
+  };
+
+  const startSync = async () => {
+    if (disposed) return;
+    try {
+      const cached = await loadSyncCache(CACHE_SCOPE_ID);
+      if (disposed) return;
+
+      if (
+        !(shiftEpoch && cached.meta.shiftEpoch !== shiftEpoch) &&
+        cached.mixers.length > 0
+      ) {
+        for (const m of cached.mixers) {
+          mixerMap.set(m.tmId, m);
+        }
+        mixerWatermarkMs = cached.meta.mixerWatermarkMs;
+        emitMixers();
+      }
+
+      const sinceMs = mixerWatermarkMs > 0 ? Math.max(0, mixerWatermarkMs - SYNC_OVERLAP_MS) : 0;
+      const deltaSnap = await getDocs(
+        sinceMs > 0
+          ? query(
+              collection(db, MIXERS_COLLECTION),
+              where('updatedAt', '>=', Timestamp.fromMillis(sinceMs)),
+              orderBy('updatedAt', 'asc'),
+              limit(MIXER_PAGE_SIZE),
+            )
+          : query(
+              collection(db, MIXERS_COLLECTION),
+              orderBy('updatedAt', 'asc'),
+              limit(MIXER_PAGE_SIZE),
+            ),
+      );
+      if (disposed) return;
+
+      const caughtUp: MixerRecord[] = [];
+      let maxConfirmedMs = mixerWatermarkMs;
+      for (const d of deltaSnap.docs) {
+        const data = d.data();
+        const rec = mapMixerDoc(d.id, data);
+        mixerMap.set(d.id, rec);
+        caughtUp.push(rec);
+        if (data.updatedAt instanceof Timestamp) {
+          const ms = data.updatedAt.toMillis();
+          if (ms > maxConfirmedMs) maxConfirmedMs = ms;
+        }
+      }
+
+      if (maxConfirmedMs > mixerWatermarkMs) {
+        mixerWatermarkMs = maxConfirmedMs;
+      }
+      if (caughtUp.length > 0) {
+        await persistMixerDeltas(CACHE_SCOPE_ID, caughtUp, { mixerWatermarkMs });
+      }
+      emitMixers();
+      attachMixerTail();
+    } catch (error) {
+      handleMixerError(error);
+    }
+  };
+
+  void startSync();
+
+  return () => {
+    disposed = true;
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    cleanupTail();
   };
 }
 
@@ -1185,13 +1600,10 @@ export async function seedDemoShift(): Promise<LiveAppState> {
 
 export async function resetShiftData(): Promise<LiveAppState> {
   try {
-    for (let pass = 0; pass < 10; pass += 1) {
-      const [tripsSnap, mixersSnap] = await Promise.all([
-        getDocs(query(collection(db, TRIPS_COLLECTION), limit(1000))),
-        getDocs(query(collection(db, MIXERS_COLLECTION), limit(300))),
-      ]);
-
-      if (tripsSnap.empty && mixersSnap.empty) {
+    // Phase 1: Delete all trips (and their driver contact subdocuments) first so mixer delete rules pass cleanly
+    for (let pass = 0; pass < 30; pass += 1) {
+      const tripsSnap = await getDocs(query(collection(db, TRIPS_COLLECTION), limit(TRIP_PAGE_SIZE)));
+      if (tripsSnap.empty) {
         break;
       }
 
@@ -1200,7 +1612,6 @@ export async function resetShiftData(): Promise<LiveAppState> {
           .filter((d) => Boolean(d.data().hasDriverContact))
           .map((d) => doc(db, TRIPS_COLLECTION, d.id, 'contact', 'driver')),
         ...tripsSnap.docs.map((d) => d.ref),
-        ...mixersSnap.docs.map((d) => d.ref),
       ];
 
       for (let i = 0; i < refsToDelete.length; i += 400) {
@@ -1211,11 +1622,55 @@ export async function resetShiftData(): Promise<LiveAppState> {
         await batch.commit();
       }
 
-      if (tripsSnap.size < 1000 && mixersSnap.size < 300) {
+      if (tripsSnap.size < TRIP_PAGE_SIZE) {
         break;
       }
     }
 
+    // Phase 2: Delete all mixer locks once trips are completely cleared
+    for (let pass = 0; pass < 10; pass += 1) {
+      const mixersSnap = await getDocs(query(collection(db, MIXERS_COLLECTION), limit(MIXER_PAGE_SIZE)));
+      if (mixersSnap.empty) {
+        break;
+      }
+
+      const mixerRefs = mixersSnap.docs.map((d) => d.ref);
+      for (let i = 0; i < mixerRefs.length; i += 400) {
+        const batch = writeBatch(db);
+        for (const ref of mixerRefs.slice(i, i + 400)) {
+          batch.delete(ref);
+        }
+        await batch.commit();
+      }
+
+      if (mixersSnap.size < MIXER_PAGE_SIZE) {
+        break;
+      }
+    }
+
+    // Phase 3: Bump shiftEpoch so all 20-30 active browsers wipe their IndexedDB cache immediately
+    const nextEpoch = String(Date.now());
+    const configRef = doc(db, CONFIG_COLLECTION, CONFIG_DOC_ID);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(configRef);
+      if (snap.exists()) {
+        tx.update(configRef, {
+          shiftEpoch: nextEpoch,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(configRef, {
+          projectName: DEFAULT_CAMPAIGN_CONFIG.projectName,
+          targetVolumeM3: DEFAULT_CAMPAIGN_CONFIG.targetVolumeM3,
+          warningMinutes: DEFAULT_CAMPAIGN_CONFIG.warningMinutes,
+          overdueMinutes: DEFAULT_CAMPAIGN_CONFIG.overdueMinutes,
+          shiftEpoch: nextEpoch,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+
+    await clearSyncCache(CACHE_SCOPE_ID, nextEpoch);
     return fetchInitialState();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, TRIPS_COLLECTION);

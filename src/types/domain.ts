@@ -10,6 +10,7 @@ export interface ProjectConfig {
   warningMinutes: number;
   overdueMinutes: number;
   pinProtected: boolean;
+  shiftEpoch?: string;
   updatedAt: string | null;
 }
 
