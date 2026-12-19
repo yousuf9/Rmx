@@ -552,6 +552,13 @@ export function ControlTowerView({
       await verifyClearShiftPassword(clearPassword);
       const nextState = await resetShiftData();
       onSyncState(nextState);
+      setStatusFilter('ALL');
+      setPlantFilter('ALL');
+      setZoneFilter('ALL');
+      setSearchQuery('');
+      setContactCache({});
+      setIssuePumpChoice({});
+      setRowPumpChoice({});
       setShowClearModal(false);
       setClearPassword('');
       setShowClearPassword(false);

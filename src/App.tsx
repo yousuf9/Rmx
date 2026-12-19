@@ -141,6 +141,12 @@ function MixFlowWorkspace() {
     };
   }, []);
 
+  useEffect(() => {
+    if (config.shiftEpoch) {
+      setMixers([]);
+    }
+  }, [config.shiftEpoch]);
+
   const needsLiveMixers = activeTab === 'dispatch' || activeTab === 'fleet';
 
   useEffect(() => {
@@ -484,7 +490,7 @@ function MixFlowWorkspace() {
               )}
 
               {activeTab === 'fleet' && (
-                <FleetAndTeamView mixers={mixers} onOpenStation={handleOpenStation} />
+                <FleetAndTeamView mixers={mixers} trips={trips} onOpenStation={handleOpenStation} />
               )}
             </motion.div>
           </AnimatePresence>

@@ -132,10 +132,7 @@ service cloud.firestore {
       allow update: if isValidId(configId) &&
         configId == 'pour_campaign' &&
         isValidProjectConfig(incoming()) &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'projectName', 'targetVolumeM3', 'warningMinutes', 'overdueMinutes', 'shiftEpoch', 'updatedAt'
-        ]);
+        incoming().updatedAt == request.time;
       allow delete: if false;
     }
 
@@ -320,7 +317,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidId(tripId) && existing().status in ['IN_TRANSIT', 'ARRIVED', 'COMPLETED'];
+      allow delete: if isValidId(tripId) && (resource == null || existing().status in ['IN_TRANSIT', 'ARRIVED', 'COMPLETED']);
 
       // Isolated Driver Mobile Contact Subcollection
       match /contact/{contactId} {
@@ -332,7 +329,7 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           existsAfter(/databases/$(database)/documents/trips/$(tripId));
         allow update: if false;
-        allow delete: if isValidId(tripId) && contactId == 'driver' && resource != null && existing().tripId == tripId;
+        allow delete: if isValidId(tripId) && contactId == 'driver' && (resource == null || existing().tripId == tripId);
       }
     }
 
@@ -368,9 +365,14 @@ service cloud.firestore {
         isValidMixer(incoming(), tmId) &&
         incoming().tmId == existing().tmId &&
         incoming().updatedAt == request.time && (
-          // Action 1: Re-dispatch Available Mixer (AVAILABLE -> IN_TRANSIT)
+          // Action 1: Re-dispatch Available Mixer (or recover orphaned lock whose trip was cleared/completed)
           (
-            existing().status == 'AVAILABLE' &&
+            (
+              existing().status == 'AVAILABLE' ||
+              existing().activeTripId == '' ||
+              !exists(/databases/$(database)/documents/trips/$(existing().activeTripId)) ||
+              get(/databases/$(database)/documents/trips/$(existing().activeTripId)).data.status == 'COMPLETED'
+            ) &&
             incoming().status == 'IN_TRANSIT' &&
             incoming().activeTripId.size() >= 1 &&
             incoming().diff(existing()).affectedKeys().hasOnly(['tmNumber', 'status', 'activeTripId', 'lastPlantId', 'updatedAt']) &&
@@ -435,6 +437,7 @@ service cloud.firestore {
         );
 
       allow delete: if isValidId(tmId) && (
+        resource == null ||
         existing().activeTripId == '' ||
         !existsAfter(/databases/$(database)/documents/trips/$(existing().activeTripId))
       );

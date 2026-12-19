@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
@@ -72,13 +72,60 @@ export function DispatcherView({
   const activePlant = getPlantById(selectedPlantId) || RMX_PLANTS[0];
   const normalizedInputTm = normalizeTmId(tmNumber);
 
+  useEffect(() => {
+    if (trips.length === 0) {
+      setLastReceipt(null);
+      setEditingTrip(null);
+      setEditSuccessMsg(null);
+      setError(null);
+      setTmNumber('');
+    }
+  }, [trips.length]);
+
+  const activeTripById = useMemo(() => {
+    const map = new Map<string, TripRecord>();
+    for (const t of trips) {
+      if (t.status !== 'COMPLETED') {
+        map.set(t.id, t);
+      }
+    }
+    return map;
+  }, [trips]);
+
   const mixerById = useMemo(() => {
     const map = new Map<string, MixerRecord>();
     for (const m of mixers) {
+      if (m.status !== 'AVAILABLE') {
+        const matchingActiveTrip = m.activeTripId ? activeTripById.get(m.activeTripId) : undefined;
+        if (!matchingActiveTrip) {
+          map.set(m.tmId, {
+            ...m,
+            status: 'AVAILABLE',
+            activeTripId: '',
+          });
+          continue;
+        }
+      }
       map.set(m.tmId, m);
     }
+    for (const t of activeTripById.values()) {
+      const existing = map.get(t.tmId);
+      if (!existing || existing.status === 'AVAILABLE') {
+        map.set(t.tmId, {
+          tmId: t.tmId,
+          tmNumber: t.tmNumber,
+          status: t.status === 'ARRIVED' ? 'ARRIVED' : 'IN_TRANSIT',
+          activeTripId: t.id,
+          lastPlantId: t.plantId,
+          lastPointId: t.unloadingPointId,
+          totalTrips: existing?.totalTrips ?? 0,
+          totalVolumeM3: existing?.totalVolumeM3 ?? 0,
+          updatedAt: t.updatedAt,
+        });
+      }
+    }
     return map;
-  }, [mixers]);
+  }, [mixers, activeTripById]);
 
   const confirmedFleetItems = useMemo(() => {
     return CONFIRMED_TM_NUMBERS.map((plate) => {

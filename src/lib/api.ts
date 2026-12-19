@@ -699,15 +699,20 @@ export function subscribeLiveMixers(
       const cached = await loadSyncCache(CACHE_SCOPE_ID);
       if (disposed) return;
 
-      if (
-        !(shiftEpoch && cached.meta.shiftEpoch !== shiftEpoch) &&
-        cached.mixers.length > 0
-      ) {
-        for (const m of cached.mixers) {
-          mixerMap.set(m.tmId, m);
+      if (shiftEpoch && cached.meta.shiftEpoch !== shiftEpoch) {
+        await clearSyncCache(CACHE_SCOPE_ID, shiftEpoch);
+      } else if (cached.mixers.length > 0) {
+        const probeSnap = await getDocs(query(collection(db, MIXERS_COLLECTION), limit(1)));
+        if (disposed) return;
+        if (probeSnap.empty) {
+          await clearSyncCache(CACHE_SCOPE_ID, shiftEpoch);
+        } else {
+          for (const m of cached.mixers) {
+            mixerMap.set(m.tmId, m);
+          }
+          mixerWatermarkMs = cached.meta.mixerWatermarkMs;
+          emitMixers();
         }
-        mixerWatermarkMs = cached.meta.mixerWatermarkMs;
-        emitMixers();
       }
 
       const sinceMs = mixerWatermarkMs > 0 ? Math.max(0, mixerWatermarkMs - SYNC_OVERLAP_MS) : 0;
@@ -834,11 +839,21 @@ export async function dispatchTransitMixer(
       if (mixerSnap.exists()) {
         const existingMixer = mixerSnap.data();
         if (existingMixer.status !== 'AVAILABLE') {
-          throw new Error(
-            `${existingMixer.tmNumber} is currently ${
-              existingMixer.status === 'IN_TRANSIT' ? 'IN TRANSIT' : 'UNLOADING ON SITE'
-            } (Trip ${existingMixer.activeTripId}). Complete unloading before dispatching again.`,
-          );
+          let stillActive = false;
+          if (typeof existingMixer.activeTripId === 'string' && existingMixer.activeTripId.length > 0) {
+            const activeTripSnap = await tx.get(
+              doc(db, TRIPS_COLLECTION, existingMixer.activeTripId),
+            );
+            stillActive =
+              activeTripSnap.exists() && activeTripSnap.data().status !== 'COMPLETED';
+          }
+          if (stillActive) {
+            throw new Error(
+              `${existingMixer.tmNumber} is currently ${
+                existingMixer.status === 'IN_TRANSIT' ? 'IN TRANSIT' : 'UNLOADING ON SITE'
+              } (Trip ${existingMixer.activeTripId}). Complete unloading before dispatching again.`,
+            );
+          }
         }
         tx.update(mixerRef, {
           tmNumber,
@@ -1599,8 +1614,8 @@ export async function seedDemoShift(): Promise<LiveAppState> {
 }
 
 export async function resetShiftData(): Promise<LiveAppState> {
+  // Phase 1: Delete all trips (and their driver contact subdocuments) first so mixer delete rules pass cleanly
   try {
-    // Phase 1: Delete all trips (and their driver contact subdocuments) first so mixer delete rules pass cleanly
     for (let pass = 0; pass < 30; pass += 1) {
       const tripsSnap = await getDocs(query(collection(db, TRIPS_COLLECTION), limit(TRIP_PAGE_SIZE)));
       if (tripsSnap.empty) {
@@ -1626,8 +1641,12 @@ export async function resetShiftData(): Promise<LiveAppState> {
         break;
       }
     }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, TRIPS_COLLECTION);
+  }
 
-    // Phase 2: Delete all mixer locks once trips are completely cleared
+  // Phase 2: Delete all mixer locks once trips are completely cleared
+  try {
     for (let pass = 0; pass < 10; pass += 1) {
       const mixersSnap = await getDocs(query(collection(db, MIXERS_COLLECTION), limit(MIXER_PAGE_SIZE)));
       if (mixersSnap.empty) {
@@ -1647,34 +1666,55 @@ export async function resetShiftData(): Promise<LiveAppState> {
         break;
       }
     }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, MIXERS_COLLECTION);
+  }
 
-    // Phase 3: Bump shiftEpoch so all 20-30 active browsers wipe their IndexedDB cache immediately
-    const nextEpoch = String(Date.now());
-    const configRef = doc(db, CONFIG_COLLECTION, CONFIG_DOC_ID);
+  // Phase 3: Bump shiftEpoch so all 20-30 active browsers wipe their IndexedDB cache immediately
+  const nextEpoch = String(Date.now());
+  const configRef = doc(db, CONFIG_COLLECTION, CONFIG_DOC_ID);
+  try {
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(configRef);
-      if (snap.exists()) {
-        tx.update(configRef, {
-          shiftEpoch: nextEpoch,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        tx.set(configRef, {
-          projectName: DEFAULT_CAMPAIGN_CONFIG.projectName,
-          targetVolumeM3: DEFAULT_CAMPAIGN_CONFIG.targetVolumeM3,
-          warningMinutes: DEFAULT_CAMPAIGN_CONFIG.warningMinutes,
-          overdueMinutes: DEFAULT_CAMPAIGN_CONFIG.overdueMinutes,
-          shiftEpoch: nextEpoch,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    });
+      const existingCfg = mapConfigDoc(snap.exists() ? snap.data() : undefined);
+      const projectName =
+        existingCfg.projectName.trim().slice(0, 100).length >= 2
+          ? existingCfg.projectName.trim().slice(0, 100)
+          : DEFAULT_CAMPAIGN_CONFIG.projectName;
+      const targetVolumeM3 =
+        Number.isFinite(existingCfg.targetVolumeM3) &&
+        existingCfg.targetVolumeM3 >= 100 &&
+        existingCfg.targetVolumeM3 <= 500000
+          ? existingCfg.targetVolumeM3
+          : DEFAULT_CAMPAIGN_CONFIG.targetVolumeM3;
+      const warningMinutes =
+        Number.isFinite(existingCfg.warningMinutes) &&
+        existingCfg.warningMinutes >= 5 &&
+        existingCfg.warningMinutes <= 240
+          ? existingCfg.warningMinutes
+          : DEFAULT_CAMPAIGN_CONFIG.warningMinutes;
+      const overdueMinutes =
+        Number.isFinite(existingCfg.overdueMinutes) &&
+        existingCfg.overdueMinutes > warningMinutes &&
+        existingCfg.overdueMinutes <= 360
+          ? existingCfg.overdueMinutes
+          : Math.max(warningMinutes + 15, DEFAULT_CAMPAIGN_CONFIG.overdueMinutes);
 
-    await clearSyncCache(CACHE_SCOPE_ID, nextEpoch);
-    return fetchInitialState();
+      tx.set(configRef, {
+        projectName,
+        targetVolumeM3,
+        warningMinutes,
+        overdueMinutes,
+        shiftEpoch: nextEpoch,
+        updatedAt: serverTimestamp(),
+      });
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, TRIPS_COLLECTION);
+    handleFirestoreError(error, OperationType.WRITE, `${CONFIG_COLLECTION}/${CONFIG_DOC_ID}`);
   }
+
+  await clearSyncCache(CACHE_SCOPE_ID, nextEpoch);
+  return fetchInitialState();
 }
 
 export async function verifyClearShiftPassword(password: string): Promise<void> {

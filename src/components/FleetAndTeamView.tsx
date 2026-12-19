@@ -7,14 +7,15 @@ import {
   RMX_PLANTS,
   UNLOADING_POINTS,
 } from '../constants/stations';
-import type { MixerRecord } from '../types/domain';
+import type { MixerRecord, TripRecord } from '../types/domain';
 
 interface FleetAndTeamViewProps {
   mixers: MixerRecord[];
+  trips: TripRecord[];
   onOpenStation: (stationId: string) => void;
 }
 
-export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProps) {
+export function FleetAndTeamView({ mixers, trips, onOpenStation }: FleetAndTeamViewProps) {
   const [fleetFilter, setFleetFilter] = useState<'ALL' | 'AVAILABLE' | 'IN_TRANSIT' | 'ARRIVED'>('ALL');
   const [fleetSearch, setFleetSearch] = useState('');
   const [visibleFleetLimit, setVisibleFleetLimit] = useState(60);
@@ -24,10 +25,40 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
     setVisibleFleetLimit(60);
   }, [fleetFilter, fleetSearch]);
 
+  const activeTripById = useMemo(() => {
+    const map = new Map<string, TripRecord>();
+    for (const t of trips) {
+      if (t.status !== 'COMPLETED') {
+        map.set(t.id, t);
+      }
+    }
+    return map;
+  }, [trips]);
+
   const mergedMixers = useMemo(() => {
     const byId = new Map<string, MixerRecord>();
     for (const m of mixers) {
-      byId.set(m.tmId, m);
+      if (m.status !== 'AVAILABLE' && (!m.activeTripId || !activeTripById.has(m.activeTripId))) {
+        byId.set(m.tmId, { ...m, status: 'AVAILABLE', activeTripId: '' });
+      } else {
+        byId.set(m.tmId, m);
+      }
+    }
+    for (const t of activeTripById.values()) {
+      const existing = byId.get(t.tmId);
+      if (!existing || existing.status === 'AVAILABLE') {
+        byId.set(t.tmId, {
+          tmId: t.tmId,
+          tmNumber: t.tmNumber,
+          status: t.status === 'ARRIVED' ? 'ARRIVED' : 'IN_TRANSIT',
+          activeTripId: t.id,
+          lastPlantId: t.plantId,
+          lastPointId: t.unloadingPointId,
+          totalTrips: existing?.totalTrips ?? 0,
+          totalVolumeM3: existing?.totalVolumeM3 ?? 0,
+          updatedAt: t.updatedAt,
+        });
+      }
     }
     const list: MixerRecord[] = CONFIRMED_TM_NUMBERS.map((tmNumber) => {
       const tmId = normalizeTmId(tmNumber);
@@ -52,7 +83,7 @@ export function FleetAndTeamView({ mixers, onOpenStation }: FleetAndTeamViewProp
       list.push(extra);
     }
     return list;
-  }, [mixers]);
+  }, [mixers, activeTripById]);
 
   const filteredMixers = useMemo(() => {
     const q = fleetSearch.trim().toLowerCase();

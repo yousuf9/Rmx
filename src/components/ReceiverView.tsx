@@ -45,6 +45,17 @@ export function ReceiverView({
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
+    if (trips.length === 0) {
+      setSelectedInboundId(null);
+      setSelectedInboundPumpId('');
+      setSelectedArrivedId(null);
+      setArrivedZoneFilter('ALL');
+      setCompletionPumpChoice({});
+      setSearchTm('');
+    }
+  }, [trips.length]);
+
+  useEffect(() => {
     const timer = window.setInterval(() => setSlaTickMs(Date.now()), 10_000);
     return () => window.clearInterval(timer);
   }, []);
