@@ -173,7 +173,7 @@ export function LiveTransitFlowGraphic({
     };
   }, [trips]);
 
-  const plantY = (idx: number) => 30 + idx * 34;
+  const plantY = (idx: number) => 36 + idx * 36;
   const zoneY = (idx: number) => 96 + idx * 126;
 
   const activeInspectTrip = useMemo(() => {
@@ -321,7 +321,7 @@ export function LiveTransitFlowGraphic({
               fontFamily="JetBrains Mono, monospace"
               letterSpacing="0.06em"
             >
-              UNLOADING POINT · 3 ZONES (15 PUMPS)
+              UNLOADING POINT · 3 ZONES ({UNLOADING_PUMPS.length} PUMPS)
             </text>
             <text
               x="1014"
@@ -779,11 +779,11 @@ export function LiveTransitFlowGraphic({
                 fontWeight="600"
                 fontFamily="JetBrains Mono, monospace"
               >
-                m³ PLACED
+                m³ UNLOADED
               </text>
             </g>
 
-            {/* Stage 2: Live Moving Transit Mixer Trucks Positioned on Bezier Corridors */}
+            {/* Stage 2: Live Moving Concrete Transit Mixer Vehicles Positioned on Bezier Corridors */}
             {inTransitTrips.map((trip, i) => {
               const pIdx = Math.max(
                 0,
@@ -796,16 +796,16 @@ export function LiveTransitFlowGraphic({
               const startY = plantY(pIdx);
               const endY = zoneY(tZoneIdx);
 
-              // Progress along the Bezier corridor based on SLA elapsed %
-              const progress = Math.min(0.92, Math.max(0.08, trip.slaRatio / 100));
+              // Progress along the Bezier corridor based on SLA elapsed % (clamped clear of plant & zone boxes)
+              const progress = Math.min(0.94, Math.max(0.06, trip.slaRatio / 100));
               const [bx, by] = cubicPoint(
                 progress,
-                [232, startY],
-                [380, startY],
-                [555, endY],
-                [712, endY],
+                [288, startY],
+                [410, startY],
+                [540, endY],
+                [666, endY],
               );
-              const jitter = ((i % 3) - 1) * 10;
+              const jitter = ((i % 3) - 1) * 14;
               const x = bx;
               const y = by + jitter;
 
@@ -814,11 +814,21 @@ export function LiveTransitFlowGraphic({
                 : trip.isWarning
                   ? '#f59e0b'
                   : '#38bdf8';
-              const fillColor = trip.isOverdue
+              const drumFillColor = trip.isOverdue
                 ? '#4c0519'
                 : trip.isWarning
                   ? '#451a03'
                   : '#0c2d5c';
+              const cabFillColor = trip.isOverdue
+                ? '#881337'
+                : trip.isWarning
+                  ? '#92400e'
+                  : '#0e4c8a';
+              const subTextColor = trip.isOverdue
+                ? '#fda4af'
+                : trip.isWarning
+                  ? '#fcd34d'
+                  : '#7dd3fc';
               const isSelected = activeInspectTrip?.id === trip.id;
 
               const matchesFilter =
@@ -840,11 +850,16 @@ export function LiveTransitFlowGraphic({
                   }}
                   className="cursor-pointer"
                 >
+                  <title>
+                    {trip.tmNumber} · {trip.plantName} · {trip.quantityM3.toFixed(1)} m³ ·{' '}
+                    {formatDuration(trip.transitMs)}
+                  </title>
+
                   {trip.isOverdue && (
                     <motion.circle
-                      cx={0}
-                      cy={0}
-                      r={22}
+                      cx={-4}
+                      cy={-2}
+                      r={28}
                       fill="none"
                       stroke="#f43f5e"
                       strokeWidth="1.5"
@@ -853,33 +868,101 @@ export function LiveTransitFlowGraphic({
                       transition={{ duration: 1.8, repeat: Infinity, ease: 'easeOut' }}
                     />
                   )}
-                  <rect
-                    x={-54}
-                    y={-16}
-                    width={108}
-                    height={32}
-                    rx={6}
-                    fill={fillColor}
-                    stroke={isSelected ? '#ffffff' : strokeColor}
-                    strokeWidth={isSelected ? '2.2' : '1.5'}
-                    filter="url(#nodeGlow)"
-                  />
 
-                  {/* Miniature Concrete Mixer Drum Silhouette */}
-                  <g transform="translate(-46, -9)" className="animate-drum-spin">
+                  {/* Concrete Transit Mixer (TM) Vehicle */}
+                  <g filter="url(#nodeGlow)">
+                    {/* Rear Hopper & Discharge Chute */}
                     <path
-                      d="M1 7 L6 2 L14 2 L16 8 L3 10 Z"
-                      fill={strokeColor}
-                      fillOpacity="0.9"
+                      d="M -64 -16 L -55 -16 L -53 -6 L -60 -2 L -66 -6 Z"
+                      fill="#13315c"
+                      stroke={strokeColor}
+                      strokeWidth="1.1"
+                      strokeLinejoin="round"
                     />
-                    <rect x="16" y="4" width="5" height="6" rx="1" fill="#ffffff" fillOpacity="0.85" />
-                    <circle cx="5" cy="11.5" r="1.7" fill="#ffffff" />
-                    <circle cx="17" cy="11.5" r="1.7" fill="#ffffff" />
+                    <path
+                      d="M -66 2 L -56 7 L -56 10 L -64 6 Z"
+                      fill={strokeColor}
+                      fillOpacity="0.85"
+                    />
+
+                    {/* Main Mixer Drum (Houses TM Number, Transit Time & Load Volume) */}
+                    <path
+                      d="M -55 -10 C -55 -18, -46 -22, -32 -22 L 12 -22 C 22 -22, 26 -16, 26 -7 L 26 5 C 26 10, 21 12, 12 12 L -44 12 C -52 12, -55 7, -55 -2 Z"
+                      fill={drumFillColor}
+                      stroke={isSelected ? '#ffffff' : strokeColor}
+                      strokeWidth={isSelected ? '2.2' : '1.5'}
+                    />
+
+                    {/* Subtle Rotating Drum Rib Accent Stripes */}
+                    <line
+                      x1={-47}
+                      y1={-19}
+                      x2={-51}
+                      y2={9}
+                      stroke={strokeColor}
+                      strokeOpacity="0.28"
+                      strokeWidth="2"
+                    />
+                    <line
+                      x1={19}
+                      y1={-19}
+                      x2={15}
+                      y2={10}
+                      stroke={strokeColor}
+                      strokeOpacity="0.28"
+                      strokeWidth="2"
+                    />
+
+                    {/* Forward Truck Cab */}
+                    <path
+                      d="M 28 -13 L 44 -13 C 47 -13, 49 -11, 51 -8 L 56 -1 C 58 1, 58 3, 58 6 L 58 12 L 28 12 Z"
+                      fill={cabFillColor}
+                      stroke={isSelected ? '#ffffff' : strokeColor}
+                      strokeWidth={isSelected ? '2' : '1.4'}
+                      strokeLinejoin="round"
+                    />
+                    {/* Cab Windshield */}
+                    <path
+                      d="M 39 -10 L 44 -10 C 46 -10, 48 -9, 49 -7 L 53 -1 L 39 -1 Z"
+                      fill="#bae6fd"
+                      fillOpacity="0.88"
+                    />
+                    {/* Cab Headlight */}
+                    <rect
+                      x={56}
+                      y={5}
+                      width={3}
+                      height={3.5}
+                      rx={1}
+                      fill={trip.isOverdue ? '#fda4af' : '#fef08a'}
+                    />
+
+                    {/* Steel Chassis Rail */}
+                    <rect
+                      x={-55}
+                      y={11.5}
+                      width={113}
+                      height={3.5}
+                      rx={1.5}
+                      fill="#071936"
+                      stroke={strokeColor}
+                      strokeOpacity="0.55"
+                      strokeWidth="0.9"
+                    />
+
+                    {/* Rear Tandem Dual Wheels + Front Steer Wheel */}
+                    {[-41, -24, 44].map((wx) => (
+                      <g key={wx} transform={`translate(${wx}, 16.5)`}>
+                        <circle r="5.2" fill="#040d1c" stroke={strokeColor} strokeWidth="1.2" />
+                        <circle r="2.2" fill="#e2e8f0" />
+                      </g>
+                    ))}
                   </g>
 
+                  {/* TM Details Rendered Inside the Mixer Drum */}
                   <text
-                    x={11}
-                    y={-2}
+                    x={-15}
+                    y={-6.5}
                     textAnchor="middle"
                     fill="#ffffff"
                     fontSize="9.5"
@@ -889,12 +972,12 @@ export function LiveTransitFlowGraphic({
                     {trip.tmNumber.slice(0, 11)}
                   </text>
                   <text
-                    x={11}
-                    y={10}
+                    x={-15}
+                    y={5.5}
                     textAnchor="middle"
-                    fill={strokeColor}
-                    fontSize="8.5"
-                    fontWeight="600"
+                    fill={subTextColor}
+                    fontSize="8.2"
+                    fontWeight="700"
                     fontFamily="JetBrains Mono, monospace"
                   >
                     {formatDuration(trip.transitMs)} · {trip.quantityM3.toFixed(1)}m³
