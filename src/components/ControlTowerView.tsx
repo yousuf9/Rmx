@@ -794,13 +794,13 @@ export function ControlTowerView({
             </div>
           )}
 
-          {/* Animated Rolling-Digit Live Qty + Actual Placed Qty Command Display */}
+          {/* Animated Rolling-Digit Live Qty + Total Unloaded Qty Command Display */}
           <div className="space-y-4">
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 xl:items-end">
-              {/* Primary Anchor: Live Actual Placed Qty */}
+              {/* Primary Anchor: Total Unloaded Qty */}
               <div className="xl:col-span-6 space-y-1.5">
                 <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-emerald-300">
-                  Live Actual Qty Placed (Completed on Site)
+                  Total Unloaded Qty (Completed on Site)
                 </div>
                 <div className="flex flex-wrap items-baseline gap-3">
                   <LiveOdometer
@@ -811,7 +811,7 @@ export function ControlTowerView({
                     className="text-3xl sm:text-4xl lg:text-[42px] font-bold text-white tracking-tight"
                   />
                   <span className="text-sm text-blue-200/85">
-                    m³ actual of{' '}
+                    m³ unloaded of{' '}
                     <strong className="font-mono text-white tabular-nums">
                       {config.targetVolumeM3.toLocaleString()} m³
                     </strong>
@@ -848,7 +848,7 @@ export function ControlTowerView({
                       className="text-white font-bold"
                     />
                     <strong className="text-white">%</strong>
-                    <span>actual placed</span>
+                    <span>total unloaded</span>
                   </span>
                   <span className="inline-flex items-baseline gap-1">
                     <strong className="text-sky-300">+</strong>
@@ -929,7 +929,7 @@ export function ControlTowerView({
           </div>
 
           <div className="px-5 py-4">
-            <div className="text-[11.5px] font-medium text-blue-200/75">Unloading On Site Qty</div>
+            <div className="text-[11.5px] font-medium text-blue-200/75">Waiting at Site Qty</div>
             <div className="mt-1.5 flex items-baseline justify-between gap-2">
               <span className="inline-flex items-baseline gap-1 text-2xl font-bold text-purple-300">
                 <LiveOdometer value={metrics.arrivedM3} decimals={1} />
@@ -943,7 +943,7 @@ export function ControlTowerView({
           </div>
 
           <div className="px-5 py-4">
-            <div className="text-[11.5px] font-medium text-emerald-200/85">Actual Placed Qty</div>
+            <div className="text-[11.5px] font-medium text-emerald-200/85">Total Unloaded Qty</div>
             <div className="mt-1.5 flex items-baseline justify-between gap-2">
               <span className="inline-flex items-baseline gap-1 text-2xl font-bold text-emerald-400">
                 <LiveOdometer value={metrics.completedM3} decimals={1} />
@@ -1033,7 +1033,7 @@ export function ControlTowerView({
         busyTripId={busyTripId}
       />
 
-      {/* Zone-Wise Unloading & Pending After Acknowledge (SOUTH, EAST, NORTH across 15 Pumps) */}
+      {/* Zone-Wise Unloading & Pending After Acknowledge (SOUTH, EAST, NORTH across 11 Pumps) */}
       <section className="bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
         <div className="px-5 py-4 border-b border-[#dce4f0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
@@ -1658,7 +1658,7 @@ export function ControlTowerView({
                         ) : trip.status === 'ARRIVED' ? (
                           <div className="space-y-0.5">
                             <span className="text-xs font-semibold text-[#75479c]">
-                              Unloading On Site
+                              Waiting at Site
                             </span>
                             <div className="font-mono text-[11px] text-slate-500 tabular-nums">
                               Bay time{' '}
@@ -1902,7 +1902,7 @@ export function ControlTowerView({
         )}
       </section>
 
-      {/* Network Throughput Matrix: 12 RMX Plants & 5 Unloading Points */}
+      {/* Network Throughput Matrix: 11 RMX Plants & Zone Summary */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <section className="xl:col-span-7 bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
           <div className="px-5 py-4 border-b border-[#dce4f0] flex items-center justify-between">

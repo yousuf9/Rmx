@@ -8,6 +8,7 @@ import {
   getPumpsByZone,
   RMX_PLANTS,
   UNLOADING_POINTS,
+  UNLOADING_PUMPS,
   UNLOADING_ZONES,
 } from '../constants/stations';
 import { acknowledgeArrival, completeUnloading, updateTripPump } from '../lib/api';
@@ -276,7 +277,7 @@ export function ReceiverView({
               <span className="font-mono text-sky-300">{activePoint.id}</span> · {activePoint.name}
             </h1>
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-blue-200/85">
-              <span>15 Pumps (SOUTH · EAST · NORTH)</span>
+              <span>{UNLOADING_PUMPS.length} Pumps (SOUTH · EAST · NORTH)</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono text-white font-semibold tabular-nums">
                 {pointDeliveredM3.toFixed(1)} / {config.targetVolumeM3.toLocaleString()} m³ placed
@@ -822,7 +823,9 @@ export function ReceiverView({
                       }
                       className="w-full min-h-[40px] px-3 py-1.5 font-mono text-xs font-semibold bg-[#f7f9fc] border border-[#c6d4e8] rounded-md text-[#071936] focus:outline-none focus:bg-white focus:border-[#75479c]"
                     >
-                      <option value="">Select Pump (PUMP 1 – PUMP 15)...</option>
+                      <option value="">
+                        Select Pump (PUMP 1 – PUMP {UNLOADING_PUMPS.length})...
+                      </option>
                       {UNLOADING_ZONES.map((zoneMeta) => (
                         <optgroup
                           key={zoneMeta.id}

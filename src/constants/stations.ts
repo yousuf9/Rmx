@@ -28,18 +28,17 @@ export interface UnloadingZoneMeta {
 }
 
 export const RMX_PLANTS: RmxPlant[] = [
-  { id: 'RMX-01', vendorCode: '', name: 'SARVANI - VADDESWARAM' },
-  { id: 'RMX-02', vendorCode: '', name: 'VNS - VADDESWARAM' },
-  { id: 'RMX-03', vendorCode: '', name: 'NUVOCO - VADDESWARAM' },
-  { id: 'RMX-04', vendorCode: '', name: 'SVN - MALKAPURAM' },
-  { id: 'RMX-05', vendorCode: '', name: 'SARVANI - MANDADAM' },
-  { id: 'RMX-06', vendorCode: '', name: 'LEXUS - MALKAPURAM' },
-  { id: 'RMX-07', vendorCode: '', name: 'VCPL - MANDADAM' },
-  { id: 'RMX-08', vendorCode: '', name: 'PEMMASANI - VELAGAPUDI' },
-  { id: 'RMX-09', vendorCode: '', name: 'ACC RMC - GOLLAPUDI' },
-  { id: 'RMX-10', vendorCode: '', name: 'PRISM - CHINNAKAKANI' },
-  { id: 'RMX-11', vendorCode: '', name: 'NUVOCO - CHINNAKAKANI' },
-  { id: 'RMX-12', vendorCode: '', name: 'LCC - NAMBURU' },
+  { id: 'RMX-01', vendorCode: '', name: 'ACC RMC - GOLLAPUDI' },
+  { id: 'RMX-02', vendorCode: '', name: 'SARVANI - MANDADAM' },
+  { id: 'RMX-03', vendorCode: '', name: 'SARVANI - VADDESWARAM' },
+  { id: 'RMX-04', vendorCode: '', name: 'PRISM - CHINNAKAKANI' },
+  { id: 'RMX-05', vendorCode: '', name: 'NUVOCO - VADDESWARAM' },
+  { id: 'RMX-06', vendorCode: '', name: 'NUVOCO - CHINNAKAKANI' },
+  { id: 'RMX-07', vendorCode: '', name: 'SVN - MALKAPURAM' },
+  { id: 'RMX-08', vendorCode: '', name: 'LEXUS - MALKAPURAM' },
+  { id: 'RMX-09', vendorCode: '', name: 'LCC - NAMBURU' },
+  { id: 'RMX-10', vendorCode: '', name: 'VCPL - MANDADAM' },
+  { id: 'RMX-11', vendorCode: '', name: 'VNS - VADDESWARAM' },
 ];
 
 export const CONFIRMED_TM_NUMBERS: readonly string[] = [
@@ -173,13 +172,13 @@ export const CONFIRMED_TM_NUMBERS: readonly string[] = [
 ];
 
 export const UNLOADING_POINTS: UnloadingPoint[] = [
-  { id: 'UP-01', name: 'Unloading point', pumpRef: '15 Pumps · SOUTH · EAST · NORTH', targetM3: 21000 },
+  { id: 'UP-01', name: 'Unloading point', pumpRef: '11 Pumps · SOUTH · EAST · NORTH', targetM3: 21000 },
 ];
 
 export const UNLOADING_ZONES: UnloadingZoneMeta[] = [
-  { id: 'SOUTH', label: 'SOUTH Zone', pumpRange: 'PUMP 1 – PUMP 6', pumpCount: 6 },
-  { id: 'EAST', label: 'EAST Zone', pumpRange: 'PUMP 7 – PUMP 11', pumpCount: 5 },
-  { id: 'NORTH', label: 'NORTH Zone', pumpRange: 'PUMP 12 – PUMP 15', pumpCount: 4 },
+  { id: 'SOUTH', label: 'SOUTH Zone', pumpRange: 'PUMP 1 – PUMP 4', pumpCount: 4 },
+  { id: 'EAST', label: 'EAST Zone', pumpRange: 'PUMP 5 – PUMP 8', pumpCount: 4 },
+  { id: 'NORTH', label: 'NORTH Zone', pumpRange: 'PUMP 9 – PUMP 11', pumpCount: 3 },
 ];
 
 export const UNLOADING_PUMPS: UnloadingPump[] = [
@@ -187,17 +186,13 @@ export const UNLOADING_PUMPS: UnloadingPump[] = [
   { id: 'PUMP-02', number: 2, name: 'PUMP 2', zone: 'SOUTH' },
   { id: 'PUMP-03', number: 3, name: 'PUMP 3', zone: 'SOUTH' },
   { id: 'PUMP-04', number: 4, name: 'PUMP 4', zone: 'SOUTH' },
-  { id: 'PUMP-05', number: 5, name: 'PUMP 5', zone: 'SOUTH' },
-  { id: 'PUMP-06', number: 6, name: 'PUMP 6', zone: 'SOUTH' },
+  { id: 'PUMP-05', number: 5, name: 'PUMP 5', zone: 'EAST' },
+  { id: 'PUMP-06', number: 6, name: 'PUMP 6', zone: 'EAST' },
   { id: 'PUMP-07', number: 7, name: 'PUMP 7', zone: 'EAST' },
   { id: 'PUMP-08', number: 8, name: 'PUMP 8', zone: 'EAST' },
-  { id: 'PUMP-09', number: 9, name: 'PUMP 9', zone: 'EAST' },
-  { id: 'PUMP-10', number: 10, name: 'PUMP 10', zone: 'EAST' },
-  { id: 'PUMP-11', number: 11, name: 'PUMP 11', zone: 'EAST' },
-  { id: 'PUMP-12', number: 12, name: 'PUMP 12', zone: 'NORTH' },
-  { id: 'PUMP-13', number: 13, name: 'PUMP 13', zone: 'NORTH' },
-  { id: 'PUMP-14', number: 14, name: 'PUMP 14', zone: 'NORTH' },
-  { id: 'PUMP-15', number: 15, name: 'PUMP 15', zone: 'NORTH' },
+  { id: 'PUMP-09', number: 9, name: 'PUMP 9', zone: 'NORTH' },
+  { id: 'PUMP-10', number: 10, name: 'PUMP 10', zone: 'NORTH' },
+  { id: 'PUMP-11', number: 11, name: 'PUMP 11', zone: 'NORTH' },
 ];
 
 export const DEFAULT_CAMPAIGN_CONFIG = {

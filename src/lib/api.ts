@@ -1131,7 +1131,7 @@ export async function acknowledgeArrival(params: {
   }
   const pump = getPumpById(params.pumpId);
   if (!pump) {
-    throw new Error('Please select a valid pump (PUMP 1–15) for unloading.');
+    throw new Error('Please select a valid pump (PUMP 1–11) for unloading.');
   }
 
   const receiverName =
@@ -1213,7 +1213,7 @@ export async function updateTripPump(
 ): Promise<{ trip: TripRecord }> {
   const pump = getPumpById(pumpId);
   if (!pump) {
-    throw new Error('Please select a valid pump (PUMP 1–15).');
+    throw new Error('Please select a valid pump (PUMP 1–11).');
   }
   const tripRef = doc(db, TRIPS_COLLECTION, tripId);
   const nowIso = new Date().toISOString();
@@ -1526,7 +1526,7 @@ export async function seedDemoShift(): Promise<LiveAppState> {
       {
         code: 'TRP-DEMO-108',
         tmNumber: 'AP39WU3566',
-        plantIndex: 11,
+        plantIndex: 9,
         qty: 7.5,
         batchNumber: 'B-108',
         temperatureC: 28.2,
@@ -1535,7 +1535,7 @@ export async function seedDemoShift(): Promise<LiveAppState> {
         arrivedAgoMin: 61,
         completedAgoMin: 34,
         pointIndex: 0,
-        pumpIndex: 12,
+        pumpIndex: 9,
         notes: 'M40 Grade · Ready for re-dispatch',
       },
     ];

@@ -271,7 +271,7 @@ export function WallboardOverlay({
             <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-6">
               <div className="space-y-2">
                 <div className="text-xs font-medium text-emerald-300">
-                  Live Actual Qty Placed (Completed on Site)
+                  Total Unloaded Qty (Completed on Site)
                 </div>
                 <div className="flex flex-wrap items-baseline gap-4">
                   <LiveOdometer
@@ -347,7 +347,7 @@ export function WallboardOverlay({
               </div>
 
               <div className="bg-[#0b2147]/80 border border-white/10 rounded-lg p-5">
-                <div className="text-xs text-blue-200/75">Unloading On Site Qty</div>
+                <div className="text-xs text-blue-200/75">Waiting at Site Qty</div>
                 <div className="mt-2 flex items-baseline justify-between gap-2">
                   <span className="inline-flex items-baseline gap-1.5 text-4xl sm:text-5xl font-bold text-purple-300">
                     <LiveOdometer value={metrics.arrivedM3} decimals={1} />
@@ -360,7 +360,7 @@ export function WallboardOverlay({
               </div>
 
               <div className="bg-[#0b2147]/80 border border-white/10 rounded-lg p-5">
-                <div className="text-xs text-emerald-200/85">Actual Placed Qty</div>
+                <div className="text-xs text-emerald-200/85">Total Unloaded Qty</div>
                 <div className="mt-2 flex items-baseline justify-between gap-2">
                   <span className="inline-flex items-baseline gap-1.5 text-4xl sm:text-5xl font-bold text-emerald-400">
                     <LiveOdometer value={metrics.completedM3} decimals={1} />

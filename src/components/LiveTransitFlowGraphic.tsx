@@ -361,7 +361,7 @@ export function LiveTransitFlowGraphic({
               </g>
             ))}
 
-            {/* Splines: 12 RMX Plants -> 3 Unloading Zones */}
+            {/* Splines: 11 RMX Plants -> 3 Unloading Zones */}
             {RMX_PLANTS.map((plant, pIdx) => {
               const y1 = plantY(pIdx);
               const targetZoneIdx = Math.min(
@@ -420,7 +420,7 @@ export function LiveTransitFlowGraphic({
               );
             })}
 
-            {/* Stage 1: 12 RMX Plants */}
+            {/* Stage 1: 11 RMX Plants */}
             {RMX_PLANTS.map((plant, idx) => {
               const y = plantY(idx);
               const m = plantMetrics[idx];

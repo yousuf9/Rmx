@@ -38,7 +38,7 @@
     },
     "Trip": {
       "title": "Trip",
-      "description": "Single concrete delivery trip from one of the 12 RMX plants to the site unloading point and assigned pump (PUMP 1-15 across SOUTH, EAST, NORTH zones).",
+      "description": "Single concrete delivery trip from one of the 11 RMX plants to the site unloading point and assigned pump (PUMP 1-11 across SOUTH, EAST, NORTH zones).",
       "type": "object",
       "properties": {
         "tripCode": {

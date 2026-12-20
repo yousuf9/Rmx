@@ -349,7 +349,7 @@ function MixFlowWorkspace() {
         <div className="p-4 border-t border-white/10 space-y-3 bg-[#06152e]">
           <div className="grid grid-cols-2 gap-2 pb-2.5 border-b border-white/10">
             <div>
-              <div className="text-[10.5px] text-emerald-300/80 font-medium">Actual Placed</div>
+              <div className="text-[10.5px] text-emerald-300/80 font-medium">Total Unloaded</div>
               <div className="font-mono text-sm font-bold text-white tabular-nums">
                 {actualPlacedM3.toFixed(1)} m³
               </div>
@@ -406,7 +406,7 @@ function MixFlowWorkspace() {
           <div className="flex items-center gap-3 shrink-0">
             <div className="hidden md:flex items-center gap-3.5 px-3 py-1.5 bg-[#f3f6fb] border border-[#dce4f0] rounded-md text-xs">
               <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-                <span className="text-slate-500 font-medium">Actual Qty:</span>
+                <span className="text-slate-500 font-medium">Unloaded Qty:</span>
                 <LiveOdometer
                   value={actualPlacedM3}
                   decimals={1}
@@ -466,7 +466,7 @@ function MixFlowWorkspace() {
 
         <div className="md:hidden bg-white border-b border-[#dce4f0] px-4 py-1.5 flex items-center justify-between gap-3 text-[11.5px]">
           <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-            <span className="text-slate-500 font-medium">Actual Qty:</span>
+            <span className="text-slate-500 font-medium">Unloaded Qty:</span>
             <LiveOdometer
               value={actualPlacedM3}
               decimals={1}
