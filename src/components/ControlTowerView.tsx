@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  BarChart3,
   CheckCircle2,
   Database,
   Download,
   Eye,
   EyeOff,
+  LayoutDashboard,
   Lock,
   MapPin,
   Phone,
@@ -41,6 +43,7 @@ import type { LiveAppState, ProjectConfig, TripRecord } from '../types/domain';
 import { LiveOdometer, WallboardOverlay, WallboardTriggerButton } from './LiveOdometer';
 import { LiveClock, LiveElapsedTimer } from './LiveTimers';
 import { LiveTransitFlowGraphic } from './LiveTransitFlowGraphic';
+import { ControlTowerAnalysis } from './ControlTowerAnalysis';
 
 interface ControlTowerViewProps {
   trips: TripRecord[];
@@ -76,6 +79,7 @@ export function ControlTowerView({
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleTripLimit, setVisibleTripLimit] = useState(50);
   const [wallboardOpen, setWallboardOpen] = useState(false);
+  const [towerView, setTowerView] = useState<'overview' | 'analysis'>('overview');
 
   const [seeding, setSeeding] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -983,6 +987,66 @@ export function ControlTowerView({
         </div>
       </section>
 
+      {/* Control Tower Sub-Navigation: Live Overview / Analysis */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Control Tower view"
+          className="inline-flex items-center gap-1 p-1 bg-white border border-[#dce4f0] rounded-lg shadow-2xs"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={towerView === 'overview'}
+            onClick={() => setTowerView('overview')}
+            className={`min-h-[38px] px-4 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              towerView === 'overview'
+                ? 'bg-[#071936] text-white shadow-2xs'
+                : 'text-slate-600 hover:text-[#071936] hover:bg-[#f3f6fb]'
+            }`}
+          >
+            <LayoutDashboard className="w-3.5 h-3.5" />
+            <span>Live Overview</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={towerView === 'analysis'}
+            onClick={() => setTowerView('analysis')}
+            className={`min-h-[38px] px-4 py-1.5 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              towerView === 'analysis'
+                ? 'bg-[#071936] text-white shadow-2xs'
+                : 'text-slate-600 hover:text-[#071936] hover:bg-[#f3f6fb]'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Analysis</span>
+          </button>
+        </div>
+
+        {towerView === 'analysis' && (
+          <div className="text-xs text-slate-500">
+            Compiled hourly dispatch trends &amp; plant-wise performance across{' '}
+            <span className="font-mono font-semibold text-[#071936] tabular-nums">
+              {trips.length}
+            </span>{' '}
+            {trips.length === 1 ? 'trip' : 'trips'}
+          </div>
+        )}
+      </div>
+
+      {towerView === 'analysis' ? (
+        <ControlTowerAnalysis
+          trips={trips}
+          config={config}
+          onSelectPlantInOverview={(plantId) => {
+            setPlantFilter(plantId);
+            setStatusFilter('ALL');
+            setTowerView('overview');
+          }}
+        />
+      ) : (
+        <>
       {/* Overdue Alert Strip (Animated Entrance) */}
       <AnimatePresence>
         {metrics.overdueCount > 0 && (
@@ -2042,6 +2106,8 @@ export function ControlTowerView({
           </div>
         </section>
       </div>
+        </>
+      )}
 
       {/* SLA & Optional Shift PIN Modal */}
       <AnimatePresence>
