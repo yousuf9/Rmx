@@ -63,7 +63,7 @@ export function ControlTowerLockGate({
           <div className="p-3 bg-[#f3f6fb] border border-[#dce4f0] rounded-md flex items-start gap-2.5 text-xs text-slate-700">
             <ShieldCheck className="w-4 h-4 text-[#0b74b0] shrink-0 mt-0.5" />
             <span>
-              Plant Dispatch, Site Receipt, and Fleet views remain open for field operators. Enter
+              Plant Dispatch, Ack Arrival, Unloading, and Fleet views remain open for field operators. Enter
               the Control Tower password to open the live campaign dashboard.
             </span>
           </div>

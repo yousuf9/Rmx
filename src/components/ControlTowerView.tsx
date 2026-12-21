@@ -50,7 +50,7 @@ interface ControlTowerViewProps {
   config: ProjectConfig;
   loading: boolean;
   streamConnected: boolean;
-  onNavigateTab: (tab: 'dispatch' | 'receive') => void;
+  onNavigateTab: (tab: 'dispatch' | 'ack' | 'unload') => void;
   onSyncState: (state: LiveAppState) => void;
   onLockTower?: () => void;
 }

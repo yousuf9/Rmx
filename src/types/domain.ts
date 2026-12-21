@@ -58,4 +58,4 @@ export interface LiveAppState {
   mixers: MixerRecord[];
 }
 
-export type ActiveTab = 'control-tower' | 'dispatch' | 'receive' | 'fleet';
+export type ActiveTab = 'control-tower' | 'dispatch' | 'ack' | 'unload' | 'fleet';

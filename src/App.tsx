@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ClipboardCheck, Factory, Lock, Radio, Truck } from 'lucide-react';
+import { ClipboardCheck, Factory, Lock, MapPin, Radio, Truck } from 'lucide-react';
 import { ControlTowerLockGate } from './components/ControlTowerLockGate';
 import { ControlTowerView } from './components/ControlTowerView';
 import { DispatcherView } from './components/DispatcherView';
@@ -32,7 +32,7 @@ function parseUrlStation(): { tab: ActiveTab; plantId?: string; pointId?: string
     return { tab: 'dispatch', plantId: station, locked: true };
   }
   if (getPointById(station)) {
-    return { tab: 'receive', pointId: station, locked: true };
+    return { tab: 'ack', pointId: station, locked: true };
   }
   if (station === 'TOWER') {
     return { tab: 'control-tower', locked: false };
@@ -42,7 +42,8 @@ function parseUrlStation(): { tab: ActiveTab; plantId?: string; pointId?: string
 
 const NAV_ITEMS: Array<{ id: ActiveTab; label: string; shortLabel: string; icon: typeof Radio }> = [
   { id: 'dispatch', label: 'Dispatch TM', shortLabel: 'Dispatch', icon: Factory },
-  { id: 'receive', label: 'Site Receipt', shortLabel: 'Receive', icon: ClipboardCheck },
+  { id: 'ack', label: 'Ack Arrival', shortLabel: 'Ack', icon: MapPin },
+  { id: 'unload', label: 'Unloading', shortLabel: 'Unload', icon: ClipboardCheck },
   { id: 'fleet', label: 'Fleet & Links', shortLabel: 'Fleet', icon: Truck },
   { id: 'control-tower', label: 'Control Tower', shortLabel: 'Tower', icon: Radio },
 ];
@@ -87,8 +88,9 @@ function safeSessionSet(key: string, value: string): void {
 
 function resolveInitialTab(urlStation: { tab: ActiveTab } | null, towerUnlocked: boolean): ActiveTab {
   if (urlStation?.tab) return urlStation.tab;
-  const saved = safeStorageGet('mixflow_tab') as ActiveTab;
-  if (saved === 'dispatch' || saved === 'receive' || saved === 'fleet') {
+  const saved = safeStorageGet('mixflow_tab');
+  if (saved === 'receive') return 'ack';
+  if (saved === 'dispatch' || saved === 'ack' || saved === 'unload' || saved === 'fleet') {
     return saved;
   }
   if (saved === 'control-tower' && towerUnlocked) {
@@ -246,7 +248,7 @@ function MixFlowWorkspace() {
     } else if (getPointById(stationId)) {
       setSelectedPointId(stationId);
       setStationLockedByUrl(false);
-      setActiveTab('receive');
+      setActiveTab('ack');
     }
   };
 
@@ -254,7 +256,7 @@ function MixFlowWorkspace() {
   const stationContextText =
     activeTab === 'dispatch'
       ? `${selectedPlantId} · ${getPlantById(selectedPlantId)?.name ?? ''}`
-      : activeTab === 'receive'
+      : activeTab === 'ack' || activeTab === 'unload'
         ? `${selectedPointId} · ${getPointById(selectedPointId)?.name ?? ''}`
         : `${RMX_PLANTS.length} RMX Plants · ${UNLOADING_POINTS.length === 1 ? UNLOADING_POINTS[0].name : `${UNLOADING_POINTS.length} Unloading Points`}`;
 
@@ -288,9 +290,9 @@ function MixFlowWorkspace() {
                 ? controlTowerUnlocked && activeCount > 0
                   ? String(activeCount)
                   : null
-                : item.id === 'receive' && arrivedCount > 0
+                : item.id === 'unload' && arrivedCount > 0
                   ? String(arrivedCount)
-                  : item.id === 'dispatch' && inTransitCount > 0
+                  : (item.id === 'dispatch' || item.id === 'ack') && inTransitCount > 0
                     ? String(inTransitCount)
                     : null;
             const showTowerLock = item.id === 'control-tower' && !controlTowerUnlocked;
@@ -445,11 +447,11 @@ function MixFlowWorkspace() {
                 whileTap={{ scale: 0.97 }}
                 onClick={() => {
                   setStationLockedByUrl(false);
-                  setActiveTab('receive');
+                  setActiveTab('ack');
                 }}
                 className="min-h-[38px] px-4 py-1.5 text-xs font-semibold text-[#071936] bg-[#f3f6fb] border border-[#c6d4e8] hover:bg-[#e7effa] rounded-md transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Open Site Receipt
+                Open Ack Arrival
               </motion.button>
             )}
 
@@ -544,8 +546,9 @@ function MixFlowWorkspace() {
                 />
               )}
 
-              {activeTab === 'receive' && (
+              {(activeTab === 'ack' || activeTab === 'unload') && (
                 <ReceiverView
+                  mode={activeTab}
                   selectedPointId={selectedPointId}
                   stationLockedByUrl={stationLockedByUrl}
                   onSelectPoint={setSelectedPointId}
@@ -553,6 +556,7 @@ function MixFlowWorkspace() {
                   onChangeOperatorName={setOperatorName}
                   trips={trips}
                   config={config}
+                  onSwitchTab={(tab) => setActiveTab(tab)}
                 />
               )}
 
@@ -567,7 +571,7 @@ function MixFlowWorkspace() {
       {/* Mobile Fixed Thumb-Zone Bottom Bar (<= 15% viewport height) */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#071936]/96 backdrop-blur-md border-t border-[#14305c] pb-safe">
         <div className="h-[2px] w-full bg-adani-spectrum" aria-hidden="true" />
-        <div className="grid grid-cols-4 items-center h-16">
+        <div className="grid grid-cols-5 items-center h-16">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;

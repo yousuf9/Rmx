@@ -858,12 +858,11 @@ export function DispatcherView({
 
               <div className="space-y-1.5">
                 <label htmlFor="dispatch-notes" className="block text-xs font-bold text-[#071936]">
-                  Mix Grade / Slump <span className="font-normal text-slate-500">(Optional)</span>
+                  M50 - SCC / Flow <span className="font-normal text-slate-500">(Optional)</span>
                 </label>
                 <input
                   id="dispatch-notes"
                   type="text"
-                  placeholder="M40 · Slump 140mm"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   maxLength={200}
@@ -1189,7 +1188,7 @@ export function DispatcherView({
 
                 <div className="space-y-1.5">
                   <label htmlFor="edit-notes" className="block text-xs font-bold text-[#071936]">
-                    Mix Grade / Slump <span className="font-normal text-slate-500">(Optional)</span>
+                    M50 - SCC / Flow <span className="font-normal text-slate-500">(Optional)</span>
                   </label>
                   <input
                     id="edit-notes"
@@ -1197,7 +1196,6 @@ export function DispatcherView({
                     maxLength={200}
                     value={editNotes}
                     onChange={(e) => setEditNotes(e.target.value)}
-                    placeholder="M40 · Slump 140mm"
                     className="w-full min-h-[42px] px-3 py-2 text-sm bg-[#f7f9fc] border border-[#c6d4e8] rounded-md focus:outline-none focus:bg-white focus:border-[#0b74b0]"
                   />
                 </div>

@@ -6,6 +6,7 @@ interface ErrorBoundaryState {
   message: string;
   isPermissionError: boolean;
   isQuotaError: boolean;
+  isBillingError: boolean;
 }
 
 export class ErrorBoundary extends React.Component<
@@ -19,6 +20,7 @@ export class ErrorBoundary extends React.Component<
       message: '',
       isPermissionError: false,
       isQuotaError: false,
+      isBillingError: false,
     };
   }
 
@@ -26,26 +28,36 @@ export class ErrorBoundary extends React.Component<
     let message = error?.message || 'An unexpected error occurred.';
     let isPermissionError = false;
     let isQuotaError = false;
+    let isBillingError = false;
+
+    const classify = (raw: string, operationType?: string, path?: string) => {
+      const lower = raw.toLowerCase();
+      if (lower.includes('billing')) {
+        isBillingError = true;
+        message =
+          'Firestore access on this Firebase project is blocked because Cloud Billing was disabled or unlinked. Re-enable billing on the project or re-provision a free-tier Firebase database.';
+      } else if (lower.includes('quota')) {
+        isQuotaError = true;
+        message = 'Firestore daily free-tier quota exceeded. Quota resets daily at midnight Pacific.';
+      } else if (lower.includes('permission') || lower.includes('insufficient')) {
+        isPermissionError = true;
+        message = `Access denied during ${operationType ?? 'database'} operation on ${path ?? 'resource'}. Please confirm your station role with the Control Tower admin.`;
+      }
+    };
 
     try {
       const parsed = JSON.parse(message) as { error?: string; operationType?: string; path?: string };
       if (parsed && typeof parsed.error === 'string') {
         message = parsed.error;
-        if (parsed.error.toLowerCase().includes('permission') || parsed.error.toLowerCase().includes('insufficient')) {
-          isPermissionError = true;
-          message = `Access denied during ${parsed.operationType ?? 'database'} operation on ${parsed.path ?? 'resource'}. Please confirm your station role with the Control Tower admin.`;
-        } else if (parsed.error.toLowerCase().includes('quota')) {
-          isQuotaError = true;
-          message = 'Firestore daily free-tier quota exceeded. Quota resets daily at midnight Pacific.';
-        }
+        classify(parsed.error, parsed.operationType, parsed.path);
+      } else {
+        classify(message);
       }
     } catch {
-      if (message.toLowerCase().includes('quota')) {
-        isQuotaError = true;
-      }
+      classify(message);
     }
 
-    return { hasError: true, message, isPermissionError, isQuotaError };
+    return { hasError: true, message, isPermissionError, isQuotaError, isBillingError };
   }
 
   override render() {
@@ -59,11 +71,13 @@ export class ErrorBoundary extends React.Component<
               </div>
               <div className="space-y-1">
                 <h2 className="text-base font-bold text-slate-900">
-                  {this.state.isPermissionError
-                    ? 'Station Access Restricted'
-                    : this.state.isQuotaError
-                      ? 'Database Quota Reached'
-                      : 'Application Error'}
+                  {this.state.isBillingError
+                    ? 'Firebase Billing Required'
+                    : this.state.isPermissionError
+                      ? 'Station Access Restricted'
+                      : this.state.isQuotaError
+                        ? 'Database Quota Reached'
+                        : 'Application Error'}
                 </h2>
                 <p className="text-sm text-slate-600 leading-relaxed">{this.state.message}</p>
               </div>
