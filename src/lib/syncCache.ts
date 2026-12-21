@@ -146,6 +146,27 @@ export async function persistTripDeltas(
   }
 }
 
+export async function deleteTripDeltas(scopeId: string, tripIds: string[]): Promise<void> {
+  if (tripIds.length === 0) return;
+  const db = await openCacheDb(scopeId);
+  if (!db) return;
+
+  try {
+    const tx = db.transaction([STORE_TRIPS], 'readwrite');
+    const store = tx.objectStore(STORE_TRIPS);
+    for (const id of tripIds) {
+      if (id) {
+        store.delete(id);
+      }
+    }
+    await txDone(tx);
+  } catch {
+    // ignore IndexedDB delete failure
+  } finally {
+    db.close();
+  }
+}
+
 export async function persistMixerDeltas(
   scopeId: string,
   mixers: MixerRecord[],

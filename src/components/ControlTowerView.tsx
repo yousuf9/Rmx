@@ -16,6 +16,7 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Trash2,
   Truck,
   X,
 } from 'lucide-react';
@@ -32,12 +33,14 @@ import {
 import {
   acknowledgeArrival,
   completeUnloading,
+  deleteInTransitTrip,
   fetchDriverContact,
   resetShiftData,
   seedDemoShift,
   updateProjectConfig,
   updateTripPump,
   verifyClearShiftPassword,
+  verifyDeleteTransitPassword,
 } from '../lib/api';
 import type { LiveAppState, ProjectConfig, TripRecord } from '../types/domain';
 import { LiveOdometer, WallboardOverlay, WallboardTriggerButton } from './LiveOdometer';
@@ -87,6 +90,13 @@ export function ControlTowerView({
   const [clearPassword, setClearPassword] = useState('');
   const [showClearPassword, setShowClearPassword] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
+  const [deleteTransitSearch, setDeleteTransitSearch] = useState('');
+  const [tripToDelete, setTripToDelete] = useState<TripRecord | null>(null);
+  const [deleteTransitPassword, setDeleteTransitPassword] = useState('');
+  const [showDeleteTransitPassword, setShowDeleteTransitPassword] = useState(false);
+  const [deletingTransit, setDeletingTransit] = useState(false);
+  const [deleteTransitError, setDeleteTransitError] = useState<string | null>(null);
+  const [deleteTransitNotice, setDeleteTransitNotice] = useState<string | null>(null);
   const [busyTripId, setBusyTripId] = useState<string | null>(null);
   const [issuePumpChoice, setIssuePumpChoice] = useState<Record<string, string>>({});
   const [rowPumpChoice, setRowPumpChoice] = useState<Record<string, string>>({});
@@ -440,6 +450,19 @@ export function ControlTowerView({
     return ids;
   }, [enrichedTrips]);
 
+  const inTransitTripsForRemoval = useMemo(() => {
+    const needle = deleteTransitSearch.trim().toLowerCase();
+    return enrichedTrips
+      .filter((t) => {
+        if (t.status !== 'IN_TRANSIT') return false;
+        if (!needle) return true;
+        return t.searchText.includes(needle);
+      })
+      .sort((a, b) => a.dispatchMs - b.dispatchMs);
+  }, [enrichedTrips, deleteTransitSearch]);
+
+  const totalInTransitCount = metrics.inTransitCount;
+
   const liveActivityFeed = useMemo(() => {
     type ActivityEvent = {
       key: string;
@@ -573,6 +596,51 @@ export function ControlTowerView({
       setClearError(e2.message || 'Unable to clear shift.');
     } finally {
       setResetting(false);
+    }
+  };
+
+  const openDeleteTransitModal = (trip: TripRecord) => {
+    setTripToDelete(trip);
+    setDeleteTransitPassword('');
+    setShowDeleteTransitPassword(false);
+    setDeleteTransitError(null);
+  };
+
+  const closeDeleteTransitModal = () => {
+    if (deletingTransit) return;
+    setTripToDelete(null);
+    setDeleteTransitPassword('');
+    setShowDeleteTransitPassword(false);
+    setDeleteTransitError(null);
+  };
+
+  const handleConfirmDeleteInTransit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tripToDelete) return;
+    if (!deleteTransitPassword.trim()) {
+      setDeleteTransitError('Enter the password to delete this in-transit TM.');
+      return;
+    }
+
+    setDeletingTransit(true);
+    setDeleteTransitError(null);
+    setBannerError(null);
+    try {
+      await verifyDeleteTransitPassword(deleteTransitPassword);
+      const result = await deleteInTransitTrip(tripToDelete.id);
+      setDeleteTransitNotice(
+        `Deleted ${result.tmNumber} (${result.tripId}) from transit${
+          result.mixerReleased ? ' and released TM back to Available.' : '.'
+        }`,
+      );
+      setTripToDelete(null);
+      setDeleteTransitPassword('');
+      setShowDeleteTransitPassword(false);
+    } catch (err) {
+      const e2 = err as Error;
+      setDeleteTransitError(e2.message || 'Unable to delete in-transit trip.');
+    } finally {
+      setDeletingTransit(false);
     }
   };
 
@@ -2106,6 +2174,151 @@ export function ControlTowerView({
           </div>
         </section>
       </div>
+
+      {/* Bottom Control Tower Utility: Password-Protected Deletion of In-Transit TM Trips */}
+      <section className="bg-white border border-[#dce4f0] rounded-lg overflow-hidden shadow-2xs">
+        <div className="px-5 py-4 border-b border-[#dce4f0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-[#f9fbff]">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-md bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0 text-[#bd3861]">
+              <Trash2 className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm font-bold text-[#071936]">
+                  Delete TM in Transit (Never Arrived)
+                </h2>
+                <span className="font-mono text-xs text-slate-500 tabular-nums">
+                  {totalInTransitCount} in transit
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Password-protected removal for dispatched TMs that never reached an unloading point. Releases the mixer back to Available.
+              </p>
+            </div>
+          </div>
+
+          {totalInTransitCount > 0 && (
+            <div className="relative w-full sm:w-64 shrink-0">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={deleteTransitSearch}
+                onChange={(e) => setDeleteTransitSearch(e.target.value)}
+                placeholder="Filter TM, trip ID, or plant..."
+                aria-label="Filter in-transit TMs to delete"
+                className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-white border border-[#c6d4e8] rounded-md focus:outline-none focus:border-[#0b74b0]"
+              />
+            </div>
+          )}
+        </div>
+
+        {deleteTransitNotice && (
+          <div className="mx-5 mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-md flex items-center justify-between gap-3 text-xs text-emerald-800">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span className="font-medium">{deleteTransitNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDeleteTransitNotice(null)}
+              className="text-emerald-700 hover:text-emerald-950 p-1 cursor-pointer"
+              aria-label="Dismiss notice"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {totalInTransitCount === 0 ? (
+          <div className="px-5 py-8 text-center text-xs text-slate-500">
+            No TMs are currently in transit. Only active <span className="font-mono font-semibold text-slate-700">IN TRANSIT</span> dispatches can be removed here.
+          </div>
+        ) : inTransitTripsForRemoval.length === 0 ? (
+          <div className="px-5 py-6 text-center text-xs text-slate-500">
+            No in-transit TM matches &ldquo;{deleteTransitSearch.trim()}&rdquo;.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-[#eaf0f8] bg-[#f7faff] text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <th className="py-2.5 px-5">TM &amp; Trip</th>
+                  <th className="py-2.5 px-4">RMX Plant</th>
+                  <th className="py-2.5 px-4">Load</th>
+                  <th className="py-2.5 px-4">Dispatched / Elapsed</th>
+                  <th className="py-2.5 px-5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#eaf0f8] text-xs">
+                {inTransitTripsForRemoval.map((trip) => (
+                  <tr
+                    key={trip.id}
+                    className={`transition-colors ${
+                      trip.isOverdue
+                        ? 'bg-rose-50/40 hover:bg-rose-50/70'
+                        : 'hover:bg-[#f7faff]'
+                    }`}
+                  >
+                    <td className="py-3 px-5">
+                      <div className="font-mono font-bold text-[#071936] text-[13px]">
+                        {trip.tmNumber}
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                        {trip.tripCode}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="font-semibold text-[#071936]">
+                        {trip.plantId} · {trip.plantName}
+                      </div>
+                      {(trip.batchNumber || trip.temperatureC !== null) && (
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          {[
+                            trip.batchNumber ? trip.batchNumber : '',
+                            trip.temperatureC !== null ? `${trip.temperatureC.toFixed(1)}°C` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 font-mono font-semibold text-[#071936] tabular-nums whitespace-nowrap">
+                      {trip.quantityM3.toFixed(1)} m³
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <div className="font-mono text-slate-700 tabular-nums">
+                        {formatShortTime(new Date(trip.dispatchMs))}
+                      </div>
+                      <div
+                        className={`font-mono text-[11px] font-semibold mt-0.5 tabular-nums ${
+                          trip.isOverdue
+                            ? 'text-[#bd3861]'
+                            : trip.isWarning
+                              ? 'text-amber-700'
+                              : 'text-[#0b74b0]'
+                        }`}
+                      >
+                        <LiveElapsedTimer sinceMs={trip.dispatchMs} /> in transit
+                        {trip.isOverdue ? ' · Overdue' : ''}
+                      </div>
+                    </td>
+                    <td className="py-3 px-5 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => openDeleteTransitModal(trip)}
+                        className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 text-xs font-semibold text-[#bd3861] bg-white border border-rose-200 rounded-md hover:bg-rose-50 hover:border-rose-300 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete TM</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
         </>
       )}
 
@@ -2339,6 +2552,141 @@ export function ControlTowerView({
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>{resetting ? 'Verifying & Clearing...' : 'Verify & Clear Shift'}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Password-Protected Delete In-Transit TM Modal */}
+      <AnimatePresence>
+        {tripToDelete && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-50 bg-[#071936]/70 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="bg-white border border-[#dce4f0] rounded-lg max-w-md w-full overflow-hidden shadow-xl"
+            >
+              <div className="h-[3px] w-full bg-[#bd3861]" aria-hidden="true" />
+              <div className="p-6 space-y-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-md bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0 text-[#bd3861]">
+                      <Lock className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-bold text-[#071936]">
+                        Delete TM in Transit
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Password required to remove an unarrived trip
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeDeleteTransitModal}
+                    disabled={deletingTransit}
+                    className="w-8 h-8 rounded-md text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer disabled:opacity-50"
+                    aria-label="Close modal"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="p-3.5 bg-rose-50/70 border border-rose-200 rounded-md space-y-1.5 text-xs text-slate-700">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-[#071936] text-sm">
+                      {tripToDelete.tmNumber}
+                    </span>
+                    <span className="font-mono text-slate-600">
+                      {tripToDelete.tripCode}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-[#071936]">{tripToDelete.plantId}</span> · {tripToDelete.plantName} ·{' '}
+                    <span className="font-mono font-semibold text-[#071936]">{tripToDelete.quantityM3.toFixed(1)} m³</span> · Dispatched{' '}
+                    {parseIsoMs(tripToDelete.dispatchedAt) !== null
+                      ? formatShortTime(new Date(tripToDelete.dispatchedAt))
+                      : '—'}
+                  </div>
+                  <p className="text-[11px] text-slate-600 pt-0.5 leading-relaxed">
+                    Removes this in-transit record from the live shift and releases <strong className="font-mono text-[#071936]">{tripToDelete.tmNumber}</strong> back to Available for dispatch.
+                  </p>
+                </div>
+
+                <form onSubmit={handleConfirmDeleteInTransit} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="delete-transit-password"
+                      className="text-xs font-semibold text-slate-700"
+                    >
+                      Authorization Password
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="delete-transit-password"
+                        type={showDeleteTransitPassword ? 'text' : 'password'}
+                        required
+                        autoFocus
+                        autoComplete="current-password"
+                        maxLength={128}
+                        value={deleteTransitPassword}
+                        onChange={(e) => {
+                          setDeleteTransitPassword(e.target.value);
+                          if (deleteTransitError) setDeleteTransitError(null);
+                        }}
+                        placeholder="Enter password to confirm delete"
+                        className="w-full min-h-[42px] pl-3 pr-10 py-2 text-sm border border-[#c6d4e8] rounded-md focus:outline-none focus:border-[#bd3861]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowDeleteTransitPassword((prev) => !prev)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-md text-slate-500 hover:text-[#071936] flex items-center justify-center cursor-pointer"
+                        aria-label={showDeleteTransitPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showDeleteTransitPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {deleteTransitError && (
+                    <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-md text-xs text-[#bd3861] font-medium">
+                      {deleteTransitError}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={closeDeleteTransitModal}
+                      disabled={deletingTransit}
+                      className="min-h-[40px] px-4 py-2 text-sm font-medium text-slate-600 hover:text-[#071936] cursor-pointer disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={deletingTransit || !deleteTransitPassword.trim()}
+                      className="min-h-[40px] px-4 py-2 text-sm font-semibold text-white bg-[#bd3861] rounded-md hover:bg-[#a12d51] disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{deletingTransit ? 'Verifying & Deleting...' : 'Verify & Delete TM'}</span>
                     </button>
                   </div>
                 </form>

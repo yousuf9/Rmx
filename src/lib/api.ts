@@ -44,6 +44,7 @@ import type {
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
   clearSyncCache,
+  deleteTripDeltas,
   loadSyncCache,
   persistMixerDeltas,
   persistTripDeltas,
@@ -254,6 +255,8 @@ function sortTripsDesc(tripMap: Map<string, TripRecord>): TripRecord[] {
   );
 }
 
+const localTripRemovalListeners = new Set<(tripId: string) => void>();
+
 export function subscribeLiveState(
   onUpdate: (state: Pick<LiveAppState, 'config' | 'trips'>) => void,
   onStatusChange?: (connected: boolean) => void,
@@ -356,7 +359,23 @@ export function subscribeLiveState(
     if (disposed) return;
     cleanupTripTail();
 
-    const tailFromMs = tripWatermarkMs > 0 ? Math.max(0, tripWatermarkMs - SYNC_OVERLAP_MS) : 0;
+    let effectiveTailBaseMs = tripWatermarkMs;
+    if (tripWatermarkMs > 0) {
+      for (const t of tripMap.values()) {
+        if (t.status === 'IN_TRANSIT') {
+          const ms = Date.parse(t.updatedAt);
+          if (!Number.isNaN(ms) && ms > 0 && ms < effectiveTailBaseMs) {
+            effectiveTailBaseMs = ms;
+          }
+        }
+      }
+      const sixHoursBeforeWatermark = Math.max(0, tripWatermarkMs - 6 * 60 * 60_000);
+      if (effectiveTailBaseMs < sixHoursBeforeWatermark) {
+        effectiveTailBaseMs = sixHoursBeforeWatermark;
+      }
+    }
+
+    const tailFromMs = effectiveTailBaseMs > 0 ? Math.max(0, effectiveTailBaseMs - SYNC_OVERLAP_MS) : 0;
     const tailQuery =
       tailFromMs > 0
         ? query(
@@ -376,6 +395,7 @@ export function subscribeLiveState(
       (snap) => {
         if (disposed) return;
         const changedTrips: TripRecord[] = [];
+        const removedTripIds: string[] = [];
         let maxConfirmedMs = tripWatermarkMs;
 
         for (const change of snap.docChanges()) {
@@ -388,6 +408,10 @@ export function subscribeLiveState(
               const ms = data.updatedAt.toMillis();
               if (ms > maxConfirmedMs) maxConfirmedMs = ms;
             }
+          } else if (change.type === 'removed') {
+            if (tripMap.delete(change.doc.id)) {
+              removedTripIds.push(change.doc.id);
+            }
           }
         }
 
@@ -399,6 +423,9 @@ export function subscribeLiveState(
             shiftEpoch: knownShiftEpoch,
             tripWatermarkMs,
           });
+        }
+        if (removedTripIds.length > 0) {
+          void deleteTripDeltas(CACHE_SCOPE_ID, removedTripIds);
         }
 
         tripsLoaded = true;
@@ -430,6 +457,8 @@ export function subscribeLiveState(
     try {
       cleanupTripTail();
 
+      let cachedInTransitIds: string[] = [];
+
       if (forceReset) {
         tripMap.clear();
         tripWatermarkMs = 0;
@@ -451,6 +480,9 @@ export function subscribeLiveState(
             for (const t of cached.trips) {
               tripMap.set(t.id, t);
             }
+            cachedInTransitIds = cached.trips
+              .filter((t) => t.status === 'IN_TRANSIT')
+              .map((t) => t.id);
             tripWatermarkMs = cached.meta.tripWatermarkMs;
             tripsLoaded = true;
             emitIfReady();
@@ -462,6 +494,7 @@ export function subscribeLiveState(
       let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
       let maxConfirmedMs = tripWatermarkMs;
       const caughtUpTrips: TripRecord[] = [];
+      const caughtUpIds = new Set<string>();
 
       for (let page = 0; page < 20; page += 1) {
         const constraints: QueryConstraint[] = [];
@@ -482,6 +515,7 @@ export function subscribeLiveState(
           const rec = mapTripDoc(d.id, data);
           tripMap.set(d.id, rec);
           caughtUpTrips.push(rec);
+          caughtUpIds.add(d.id);
           if (data.updatedAt instanceof Timestamp) {
             const ms = data.updatedAt.toMillis();
             if (ms > maxConfirmedMs) maxConfirmedMs = ms;
@@ -492,6 +526,28 @@ export function subscribeLiveState(
           break;
         }
         lastDoc = snap.docs[snap.docs.length - 1];
+      }
+
+      if (cachedInTransitIds.length > 0) {
+        const unresolvedInTransit = cachedInTransitIds.filter((id) => !caughtUpIds.has(id));
+        if (unresolvedInTransit.length > 0) {
+          const activeInTransitSnap = await getDocs(
+            query(
+              collection(db, TRIPS_COLLECTION),
+              where('status', '==', 'IN_TRANSIT'),
+              limit(TRIP_PAGE_SIZE),
+            ),
+          );
+          if (disposed) return;
+          const liveInTransitIds = new Set(activeInTransitSnap.docs.map((d) => d.id));
+          const staleDeletedIds = unresolvedInTransit.filter((id) => !liveInTransitIds.has(id));
+          if (staleDeletedIds.length > 0) {
+            for (const id of staleDeletedIds) {
+              tripMap.delete(id);
+            }
+            await deleteTripDeltas(CACHE_SCOPE_ID, staleDeletedIds);
+          }
+        }
       }
 
       if (maxConfirmedMs > tripWatermarkMs) {
@@ -560,10 +616,19 @@ export function subscribeLiveState(
     );
   };
 
+  const handleLocalTripRemoved = (removedId: string) => {
+    if (disposed) return;
+    if (tripMap.delete(removedId)) {
+      emitIfReady();
+    }
+  };
+  localTripRemovalListeners.add(handleLocalTripRemoved);
+
   attachConfigListener();
 
   return () => {
     disposed = true;
+    localTripRemovalListeners.delete(handleLocalTripRemoved);
     if (retryTimer !== null) {
       window.clearTimeout(retryTimer);
       retryTimer = null;
@@ -1717,12 +1782,86 @@ export async function resetShiftData(): Promise<LiveAppState> {
   return fetchInitialState();
 }
 
+export async function deleteInTransitTrip(
+  tripId: string,
+): Promise<{ tripId: string; tmNumber: string; mixerReleased: boolean }> {
+  const cleanTripId = String(tripId || '').trim();
+  if (!cleanTripId) {
+    throw new Error('Select a valid in-transit trip to delete.');
+  }
+
+  const tripRef = doc(db, TRIPS_COLLECTION, cleanTripId);
+  let tmNumber = '';
+  let mixerReleased = false;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const tripSnap = await tx.get(tripRef);
+      if (!tripSnap.exists()) {
+        throw new Error('Trip not found or already deleted.');
+      }
+
+      const tripData = tripSnap.data();
+      if (tripData.status !== 'IN_TRANSIT') {
+        throw new Error('Only trips currently IN TRANSIT can be deleted from this panel.');
+      }
+
+      tmNumber = String(tripData.tmNumber || cleanTripId);
+      const tmId = String(tripData.tmId || '').trim();
+      const hasDriverContact = Boolean(tripData.hasDriverContact);
+
+      const mixerRef = tmId ? doc(db, MIXERS_COLLECTION, tmId) : null;
+      const mixerSnap = mixerRef ? await tx.get(mixerRef) : null;
+
+      if (hasDriverContact) {
+        tx.delete(doc(db, TRIPS_COLLECTION, cleanTripId, 'contact', 'driver'));
+      }
+      tx.delete(tripRef);
+
+      if (mixerRef && mixerSnap && mixerSnap.exists()) {
+        const mixerData = mixerSnap.data();
+        if (String(mixerData.activeTripId || '') === cleanTripId) {
+          tx.update(mixerRef, {
+            status: 'AVAILABLE',
+            activeTripId: '',
+            updatedAt: serverTimestamp(),
+          });
+          mixerReleased = true;
+        }
+      }
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Trip not found') ||
+        error.message.includes('Only trips currently IN TRANSIT'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.DELETE, `${TRIPS_COLLECTION}/${cleanTripId}`);
+  }
+
+  await deleteTripDeltas(CACHE_SCOPE_ID, [cleanTripId]);
+  for (const listener of localTripRemovalListeners) {
+    listener(cleanTripId);
+  }
+
+  return {
+    tripId: cleanTripId,
+    tmNumber,
+    mixerReleased,
+  };
+}
+
 const CLEAR_SHIFT_FALLBACK_SALT = 'mf_cs_salt_96aa3796';
 const CLEAR_SHIFT_FALLBACK_HASH =
   '15e078304bbf13352e582544bb264596d93f7201aa2fd2fa22c652cad0f8c238';
 const CONTROL_TOWER_FALLBACK_SALT = 'mf_ct_salt_1540bc4c';
 const CONTROL_TOWER_FALLBACK_HASH =
   'ef7a65808f659f004f03ff45b9df14a257a47d0c9fd8a0c56bb1011ae2920d72';
+const DELETE_TRANSIT_FALLBACK_SALT = 'mf_dt_salt_0e07f7be';
+const DELETE_TRANSIT_FALLBACK_HASH =
+  'a3e66fbfd1dc1fdfe0c9a98b853f50990eb17c522f2e06b7b754d25857f3b348';
 
 function sha256FallbackSync(input: string): string {
   const bytes = new TextEncoder().encode(input);
@@ -1884,6 +2023,16 @@ export async function verifyControlTowerPassword(password: string): Promise<void
     'Incorrect password. Control Tower remains locked.',
     CONTROL_TOWER_FALLBACK_SALT,
     CONTROL_TOWER_FALLBACK_HASH,
+  );
+}
+
+export async function verifyDeleteTransitPassword(password: string): Promise<void> {
+  return postPasswordVerification(
+    '/api/delete-transit-trip/verify',
+    password,
+    'Incorrect password. Transit trip was not deleted.',
+    DELETE_TRANSIT_FALLBACK_SALT,
+    DELETE_TRANSIT_FALLBACK_HASH,
   );
 }
 

@@ -19,6 +19,11 @@ const DEFAULT_CONTROL_TOWER_SALT = '1540bc4c241a5fe9ee6893f927d81800';
 const DEFAULT_CONTROL_TOWER_HASH =
   '449d2be1388814f903ebd7029315db6d8e3606f139373b84af1d9820eab37e7d4b9dbf78013b6234c208317e5f76767eb7d1838f4cfb2713cd5096ca86298f28';
 
+// Salted scrypt digest of the configured delete-in-transit password
+const DEFAULT_DELETE_TRANSIT_SALT = '0e07f7be8d01a4aca805341598f95501';
+const DEFAULT_DELETE_TRANSIT_HASH =
+  '13022af1d906d0ee9b4acdf6144516d898f0b2e7c0a5be3b76270c5aa6e559249bb0c16499810b8769b2e2fa7dcfc3600608d3ccc17d0a88d9cfeb05746d9b7a';
+
 interface RateLimitEntry {
   count: number;
   resetAt: number;
@@ -187,6 +192,18 @@ async function startServer() {
       getEnvOverride: () => process.env.CONTROL_TOWER_PASSWORD,
       defaultSalt: DEFAULT_CONTROL_TOWER_SALT,
       defaultHashHex: DEFAULT_CONTROL_TOWER_HASH,
+    }),
+  );
+
+  app.post(
+    '/api/delete-transit-trip/verify',
+    createPasswordVerifyHandler({
+      scope: 'delete-transit-trip',
+      emptyPrompt: 'Enter the password to delete this in-transit TM.',
+      incorrectPrefix: 'Incorrect password. Transit trip was not deleted',
+      getEnvOverride: () => process.env.DELETE_TRANSIT_PASSWORD,
+      defaultSalt: DEFAULT_DELETE_TRANSIT_SALT,
+      defaultHashHex: DEFAULT_DELETE_TRANSIT_HASH,
     }),
   );
 
