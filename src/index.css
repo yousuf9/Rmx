@@ -112,6 +112,85 @@
   animation: drum-spin 1.4s ease-in-out infinite;
 }
 
+@keyframes orbit-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-orbit-slow {
+  animation: orbit-slow 24s linear infinite;
+}
+
+@keyframes orbit-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.animate-orbit-reverse {
+  animation: orbit-reverse 18s linear infinite;
+}
+
+@keyframes monolith-scan {
+  0% {
+    transform: translateX(-140%);
+  }
+  100% {
+    transform: translateX(520%);
+  }
+}
+
+.animate-monolith-scan {
+  animation: monolith-scan 3.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes celebration-ring {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.55;
+  }
+  70% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+.animate-celebration-ring {
+  animation: celebration-ring 2.6s ease-out infinite;
+}
+
+@keyframes spectrum-shift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.animate-spectrum-text {
+  background: linear-gradient(90deg, #38bdf8, #c084fc, #fb7185, #fbbf24, #38bdf8);
+  background-size: 250% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: spectrum-shift 5s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ClipboardCheck, Factory, Lock, MapPin, Radio, Truck } from 'lucide-react';
+import { ClipboardCheck, Factory, Lock, MapPin, Radio, Trophy, Truck } from 'lucide-react';
 import { ControlTowerLockGate } from './components/ControlTowerLockGate';
 import { ControlTowerView } from './components/ControlTowerView';
 import { DispatcherView } from './components/DispatcherView';
@@ -8,6 +8,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { FleetAndTeamView } from './components/FleetAndTeamView';
 import { LiveOdometer } from './components/LiveOdometer';
 import { ReceiverView } from './components/ReceiverView';
+import { TargetAchievedCelebration } from './components/TargetAchievedCelebration';
 import {
   DEFAULT_CAMPAIGN_CONFIG,
   getPlantById,
@@ -131,6 +132,8 @@ function MixFlowWorkspace() {
   const [loading, setLoading] = useState(true);
   const [streamConnected, setStreamConnected] = useState(false);
   const [fatalError, setFatalError] = useState<Error | null>(null);
+  const [celebrationOpen, setCelebrationOpen] = useState(true);
+  const [celebrationReplayKey, setCelebrationReplayKey] = useState(0);
 
   useEffect(() => {
     if (!stationLockedByUrl && (activeTab !== 'control-tower' || controlTowerUnlocked)) {
@@ -213,17 +216,29 @@ function MixFlowWorkspace() {
     throw fatalError;
   }
 
-  const { activeCount, inTransitCount, arrivedCount, actualPlacedM3, liveDispatchedM3 } = useMemo(() => {
+  const {
+    activeCount,
+    inTransitCount,
+    arrivedCount,
+    completedTrips,
+    activePlantsCount,
+    actualPlacedM3,
+    liveDispatchedM3,
+  } = useMemo(() => {
     let activeC = 0;
     let transitC = 0;
     let arrivedC = 0;
+    let completedC = 0;
     let placed = 0;
     let dispatched = 0;
+    const plantsSet = new Set<string>();
 
     for (const t of trips) {
       dispatched += t.quantityM3;
+      if (t.plantId) plantsSet.add(t.plantId);
       if (t.status === 'COMPLETED') {
         placed += t.quantityM3;
+        completedC += 1;
       } else {
         activeC += 1;
         if (t.status === 'IN_TRANSIT') transitC += 1;
@@ -235,10 +250,17 @@ function MixFlowWorkspace() {
       activeCount: activeC,
       inTransitCount: transitC,
       arrivedCount: arrivedC,
+      completedTrips: completedC,
+      activePlantsCount: plantsSet.size,
       actualPlacedM3: placed,
       liveDispatchedM3: dispatched,
     };
   }, [trips]);
+
+  const triggerCelebrationReplay = () => {
+    setCelebrationReplayKey((k) => k + 1);
+    setCelebrationOpen(true);
+  };
 
   const handleOpenStation = (stationId: string) => {
     if (getPlantById(stationId)) {
@@ -370,6 +392,14 @@ function MixFlowWorkspace() {
               {operatorName ? `Operator: ${operatorName}` : 'Shared Live Sync'}
             </div>
           </div>
+          <button
+            type="button"
+            onClick={triggerCelebrationReplay}
+            className="w-full min-h-[38px] px-3 py-2 rounded-md bg-white/10 hover:bg-white/16 border border-white/15 text-xs font-semibold text-amber-200 flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>Target Celebration</span>
+          </button>
         </div>
       </aside>
 
@@ -466,9 +496,9 @@ function MixFlowWorkspace() {
           </div>
         </header>
 
-        <div className="md:hidden bg-white border-b border-[#dce4f0] px-4 py-1.5 flex items-center justify-between gap-3 text-[11.5px]">
+        <div className="md:hidden bg-white border-b border-[#dce4f0] px-4 py-1.5 flex items-center justify-between gap-2 text-[11.5px]">
           <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-            <span className="text-slate-500 font-medium">Unloaded Qty:</span>
+            <span className="text-slate-500 font-medium">Unloaded:</span>
             <LiveOdometer
               value={actualPlacedM3}
               decimals={1}
@@ -477,7 +507,7 @@ function MixFlowWorkspace() {
             <span className="font-mono font-semibold text-emerald-700">m³</span>
           </div>
           <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-            <span className="text-slate-500 font-medium">Live Qty:</span>
+            <span className="text-slate-500 font-medium">Live:</span>
             <LiveOdometer
               value={liveDispatchedM3}
               decimals={1}
@@ -485,6 +515,15 @@ function MixFlowWorkspace() {
             />
             <span className="font-mono font-semibold text-[#0b74b0]">m³</span>
           </div>
+          <button
+            type="button"
+            onClick={triggerCelebrationReplay}
+            aria-label="Open target celebration"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#071936] text-amber-300 font-semibold text-[11px] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Trophy className="w-3 h-3" />
+            <span>Milestone</span>
+          </button>
         </div>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-10 max-w-[1440px] w-full mx-auto">
@@ -602,6 +641,16 @@ function MixFlowWorkspace() {
           })}
         </div>
       </nav>
+
+      {/* Futuristic Target Achieved Celebration (auto-launches on page load) */}
+      <TargetAchievedCelebration
+        open={celebrationOpen}
+        replayKey={celebrationReplayKey}
+        onClose={() => setCelebrationOpen(false)}
+        onReplay={triggerCelebrationReplay}
+        completedTrips={completedTrips}
+        activePlantsCount={activePlantsCount}
+      />
     </div>
   );
 }
